@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
-import net.cumba.corej.core.metadata.pickle.ProductKeyResolver;
+import net.cumba.corej.core.metadata.ProductKeyResolver;
 import net.cumba.corej.core.report.LibraryValidator;
 import net.cumba.corej.core.run.ProgressListener;
 import net.cumba.corej.core.run.StudyValidationParams;

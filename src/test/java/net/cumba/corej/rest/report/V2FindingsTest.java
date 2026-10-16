@@ -123,6 +123,30 @@ class V2FindingsTest
     }
 
 
+    /**
+     * {@code PLAN-bugfix-engine-define} GK (T3): a Group finding on a dataset with no grouping
+     * column is group-keyed by an EMPTY key — the writer emits {@code keyVariables: []},
+     * {@code keySource: GROUP} and {@code keys: {}} per row (it used to drop the channel), and this
+     * reader keeps the distinction: an empty list, not {@code null}; an empty map, not
+     * {@code null}.
+     */
+    @Test
+    void anEmptyGroupKeyIsParsedAsGroupKeyed()
+    {
+        String location = """
+                {"dataset":"LB","variables":["LBTEST"],"keyVariables":[],"keySource":"GROUP"}""";
+        String rows = """
+                [{"row":9,"USUBJID":"","SEQ":"","keys":{},"values":["GLUC"]}]""";
+
+        V2Findings.Finding f = V2Findings.parse(doc(location, rows)).get(0);
+
+        assertThat(f.location().keySource()).isEqualTo("GROUP");
+        assertThat(f.location().keyVariables()).isNotNull().isEmpty();
+        assertThat(f.rows().get(0).keys()).isNotNull().isEmpty();
+        assertThat(f.rows().get(0).usubjid()).isEmpty();
+    }
+
+
     @Test
     void anUnkeyedFindingHasNullKeyFieldsThroughout()
     {
