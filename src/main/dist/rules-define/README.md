@@ -3,8 +3,9 @@
 ⭐ **This directory ships FULL**, like `rules/` beside it: the bundle carries a pinned,
 hash-verified Define-XML corpus, from the same `cumba-oss-corej-rules` release. Nothing to install.
 
-It holds `packages.json` and `rules-define-*.json` directly — the four packages are CDISC and PMDA,
-each for Define-XML 2.0 and 2.1.
+It holds `packages.json` and `rules-define-*.json` directly — the packages its `packages.json`
+publishes (the shipped corpus: CDISC and PMDA, four packages, each for Define-XML 2.0 and 2.1). The
+rule **families** are whatever that manifest publishes; the engine compiles in no list of them.
 
 It is read only by Define-XML conformance runs; everything else ignores it.
 
@@ -39,6 +40,12 @@ mv cumba-oss-corej-rules-define-<version>/rules-define/* ./rules-define/
 
 ⚠ Take both assets from the **same** release. The two corpora are versioned together upstream even
 though they are separate archives.
+
+⚠ **A corpus that adds a Define-XML rule family needs a client that carries the open family set**
+(PLAN-define-families-from-packages, 2026-10): releases before it bind the family to a closed enum
+(`CDISC`, `PMDA`) and fail every Define-XML check against such a corpus at manifest load — loudly, as
+*"Cannot deserialize value of type RuleSet"*, never silently. Pin a family-adding corpus only to a
+client at or after that change.
 
 ⚠ **Do not delete this directory.** The bundle's `.conf` sets `corej.define.rules.dir`
 unconditionally, so this path counts as *configured*, and a configured Define-XML rules directory
