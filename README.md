@@ -321,7 +321,7 @@ is used; afterwards `~/.m2/download-cache` serves it and `mvn -o` works.
 ### Engine and corpus compatibility
 
 The engine and the corpus each carry a **rule-language level** — `RuleLanguage.LEVEL` in
-`cumba-oss-corej-core`, `rules-src/LANGUAGE-LEVEL` in the corpus (both `5` on `main`); the corpus's
+`cumba-oss-corej-core`, `rules-src/LANGUAGE-LEVEL` in the corpus (equal on `main`); the corpus's
 build fails when its level differs from the engine it is built against. ⚠ The engine does **not**
 read the level at run time, so a corpus of another level is not refused when it loads — it is
 simply unsupported. A release of this bundle pins the corpus release built against its engine

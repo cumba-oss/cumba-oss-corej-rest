@@ -16,8 +16,9 @@ by hand.
 
 The engine resolves Define-XML rules through the manifest
 (`DefineConformanceEngine.selectRules` → `DefineRulePackageManifest.load`), so a directory of
-authored `*.yaml` makes every Define-XML check fail with *"the directory does not hold a generated
-Define-XML rule corpus"*.
+authored `*.yaml` makes every Define-XML check fail with *"cannot read the Define-XML rule manifest
+in <dir>"* — the message the engine surfaces; the manifest reader's own reason (*"no packages.json in
+<dir> — the directory does not hold a generated Define-XML rule corpus"*) is its cause.
 
 Loading a YAML tree wholesale is impossible in principle anyway: 313 of the 409 rules are published
 in **both** of their family's packages and collide on `Rule_Id`. Only the engine — after its
@@ -44,8 +45,9 @@ though they are separate archives.
 ⚠ **A corpus that adds a Define-XML rule family needs a client that carries the open family set**
 (PLAN-define-families-from-packages, 2026-10): releases before it bind the family to a closed enum
 (`CDISC`, `PMDA`) and fail every Define-XML check against such a corpus at manifest load — loudly, as
-*"Cannot deserialize value of type RuleSet"*, never silently. Pin a family-adding corpus only to a
-client at or after that change.
+*"cannot read the Define-XML rule manifest in <dir>"* (such a client wraps the manifest reader's
+Jackson error in that message), never silently. The remedy is a newer client, not another directory:
+pin a family-adding corpus only to a client at or after that change.
 
 ⚠ **Do not delete this directory.** The bundle's `.conf` sets `corej.define.rules.dir`
 unconditionally, so this path counts as *configured*, and a configured Define-XML rules directory
