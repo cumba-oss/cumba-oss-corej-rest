@@ -74,7 +74,7 @@ public record RunLog(@Schema(description = "Run id") String runId,
             @Schema(description = "Violations reported for this dataset") int violations,
             @Schema(description = "Execution runtime in ms for this rule on this dataset (-1 = not measured)") long runtimeMillis,
             @Schema(description = "Variable a generated rule was expanded for (null otherwise)") @Nullable String expandedFor,
-            @Schema(description = "Why the rule was not executed (null when EXECUTED)") @Nullable String notExecutedReason,
+            @Schema(description = "Why the rule was not executed; for an EXECUTED rule, the check levels that were skipped (null when every level ran)") @Nullable String notExecutedReason,
             @Schema(description = "Rule description (null when the rule carries none)") @Nullable String description,
             @Schema(description = "Rule executability in title-case display form (null when none)") @Nullable String executability)
     {
