@@ -32,6 +32,9 @@ import org.springframework.stereotype.Component;
  * under a run.
  * </p>
  */
+// One logger logs (LOG); the Logback engineLogger is not a logging channel but the tapped engine
+// logger whose level and appender this class manages.
+@SuppressWarnings("PMD.MoreThanOneLogger")
 @Component
 public class RunLogDebugCapture
 {
