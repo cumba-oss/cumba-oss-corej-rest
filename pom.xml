@@ -55,15 +55,14 @@
         <mockito.agent>-javaagent:${org.mockito:mockito-core:jar}</mockito.agent>
 
         <!--
-            Minimum line coverage enforced by the jacoco-maven-plugin
-            check execution (see <pluginManagement> below). 0.80 = 80%.
-            Override per-module by setting <jacoco.line.coverage> in
-            that module's pom, or globally on the command line:
-              mvn -Djacoco.line.coverage=0.0 verify
-            Greenfield projects often start at 0.0 and raise the bar
-            as the test suite matures.
+            Minimum line coverage (a ratio, not a percentage) enforced by the
+            jacoco-maven-plugin check execution (see <pluginManagement> below).
+            This single-module repo's own floor: the measured line ratio minus
+            0.02, truncated to two decimals (test-strength programme, TS-Q1);
+            never lowered. Never pass -Djacoco.line.coverage on the command
+            line: it clobbers the floor with whatever the caller typed.
         -->
-        <jacoco.line.coverage>0.80</jacoco.line.coverage>
+        <jacoco.line.coverage>0.89</jacoco.line.coverage>
 
         <!-- failOnWarning is bound to a property so a CLI -D can flip it during lint sweeps -->
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
