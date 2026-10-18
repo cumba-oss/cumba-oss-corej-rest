@@ -335,17 +335,18 @@
             intentional per-module overrides into a false uniform
             gate. Set the per-module .target instead.
 
-            The baseline target of 55% for mutation coverage assumes
-            mutation scores typically run 60-75% of line coverage;
-            tighten after the first warm CI run produces real numbers.
+            The pitest.*.target values below are this single-module repo's own
+            floors (test-strength programme, TS-Q1 / TS-Q3): the cold KILLED-only
+            measurement minus 2 points, truncated; never lowered, re-seated from a
+            cold run after every kill wave.
         -->
         <pitest.mutation.threshold>0</pitest.mutation.threshold>
         <pitest.coverage.threshold>0</pitest.coverage.threshold>
         <pitest.test.strength.threshold>0</pitest.test.strength.threshold>
 
-        <pitest.mutation.target>55</pitest.mutation.target>
-        <pitest.coverage.target>80</pitest.coverage.target>
-        <pitest.test.strength.target>0</pitest.test.strength.target>
+        <pitest.mutation.target>84</pitest.mutation.target>
+        <pitest.coverage.target>87</pitest.coverage.target>
+        <pitest.test.strength.target>90</pitest.test.strength.target>
 
         <pitest.failOnError>false</pitest.failOnError>
 
