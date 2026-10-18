@@ -72,6 +72,21 @@ public class CheckController
     /** Read for the deployment's named store, which request validation resolves against. */
     private final net.cumba.corej.rest.config.CorejProperties properties;
 
+    /**
+     * Spring constructor; stores the injected collaborators.
+     *
+     * @param sessions
+     *            resolves sessions and their current names
+     * @param runs
+     *            the run index
+     * @param executor
+     *            queues, cancels and awaits runs
+     * @param reports
+     *            serves the runs' stored artifacts
+     * @param properties
+     *            the service configuration; its configured metadata store is what request
+     *            validation resolves against
+     */
     public CheckController(SessionRegistry sessions, RunRegistry runs, RunExecutor executor,
             ReportStore reports, net.cumba.corej.rest.config.CorejProperties properties)
     {
@@ -83,6 +98,22 @@ public class CheckController
     }
 
 
+    /**
+     * {@code POST /api/sessions/{id}/checks}: validates the request against the session's staged
+     * files and queues a new run; answers 201 with the run's location ({@code /api/checks/<runId>})
+     * while the run is still {@code PENDING}.
+     *
+     * @param sessionId
+     *            the session whose files the run checks
+     * @param request
+     *            the run's parameters
+     * @return 201 with the new run id
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.run.BadRunRequestException
+     *             the request is invalid for the session, e.g. a required field is missing or a
+     *             referenced file is not staged in it (400)
+     */
     @PostMapping("/api/sessions/{id}/checks")
     @Operation(summary = "Start a check run for a session",
             description = "Queues a validation run over the session's staged files; returns immediately.")
@@ -107,6 +138,15 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks}: every run, or only those of one session, newest first, ties broken
+     * by id. Each row carries its session's current name ({@code null} when the session is unnamed
+     * or gone).
+     *
+     * @param sessionId
+     *            the session to filter by, or {@code null} for all runs
+     * @return the run status rows; empty when there are none
+     */
     @GetMapping("/api/checks")
     @Operation(summary = "List check runs",
             description = "All runs (most recently created first), or only those of a session when "
@@ -121,6 +161,19 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/status}: the run's status and progress. With a positive
+     * {@code waitSeconds} and a run that is not terminal, first blocks the request until the run
+     * ends or the wait, capped at {@code MAX_WAIT_SECONDS} seconds, elapses.
+     *
+     * @param runId
+     *            the run id
+     * @param waitSeconds
+     *            optional long-poll wait in seconds; {@code null}, zero or negative returns at once
+     * @return the current snapshot, with the owning session's current name
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     */
     @GetMapping("/api/checks/{id}/status")
     @Operation(summary = "Get a check run's status and progress",
             description = "With waitSeconds > 0, long-polls up to that many seconds (capped at "
@@ -143,6 +196,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code POST /api/checks/{id}/cancel}: requests cancellation and answers 202. A queued run is
+     * pulled and marked {@code CANCELLED} at once; a running run is flagged and aborts at the
+     * engine's next cancellation check. A terminal run keeps its status, and the answer is still
+     * 202.
+     *
+     * @param runId
+     *            the run id
+     * @return an empty 202 response
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     */
     @PostMapping("/api/checks/{id}/cancel")
     @Operation(summary = "Cancel a check run",
             description = "Pulls a queued run before it starts; signals a running run to abort cleanly.")
@@ -158,6 +223,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/dataset-groups}: the run's results grouped by uploaded file, then
+     * by domain, built from the stored report and, when stored, the execution log.
+     *
+     * @param runId
+     *            the run id
+     * @return the file groups
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping("/api/checks/{id}/dataset-groups")
     @Operation(summary = "Get a run's results grouped by file then domain",
             description = "Two-level grouping: each uploaded file (with size, modification date and "
@@ -180,6 +257,30 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/findings}: one page of finding rows of a succeeded run, projected
+     * from its v2 report. A {@code null} or empty filter matches everything; a given filter must
+     * match exactly. The page start is clamped to the matching rows; a {@code count} of zero or
+     * less yields an empty page, and a larger one is capped at {@code MAX_PAGE_SIZE}.
+     *
+     * @param runId
+     *            the run id
+     * @param file
+     *            the file name to match, or {@code null}
+     * @param domain
+     *            the domain to match, or {@code null}
+     * @param coreId
+     *            the CORE id to match, or {@code null}
+     * @param firstIndex
+     *            the zero-based index of the first matching row; defaults to 0
+     * @param count
+     *            the page size; defaults to {@code DEFAULT_PAGE_SIZE}
+     * @return the page, with the total number of matching rows
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping("/api/checks/{id}/findings")
     @Operation(summary = "Page through a run's findings, optionally scoped to a dataset and rule",
             description = "Finding rows, optionally filtered to one file, domain and/or rule (core "
@@ -207,6 +308,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/artifacts}: the stored sizes of the run's downloadable artifacts
+     * and the run's finish time; a size is {@code null} when that artifact is not stored.
+     *
+     * @param runId
+     *            the run id
+     * @return the artifact sizes and generation time
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping("/api/checks/{id}/artifacts")
     @Operation(summary = "Get sizes + generation time of a run's downloadable artifacts",
             description = "JSON report size, execution-log size (null if absent) and the run's "
@@ -231,6 +344,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/conformance}: the {@code Conformance_Details} block of the stored
+     * report; a key the report lacks is {@code null}.
+     *
+     * @param runId
+     *            the run id
+     * @return the conformance metadata
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping("/api/checks/{id}/conformance")
     @Operation(summary = "Get a run's conformance metadata")
     @ApiResponses(
@@ -246,6 +371,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/rules}: the per-rule outcomes ({@code Rules_Report}) of the
+     * stored report, in report order.
+     *
+     * @param runId
+     *            the run id
+     * @return one row per rule; empty when the report has no such section
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping("/api/checks/{id}/rules")
     @Operation(summary = "Get a run's per-rule outcomes")
     @ApiResponses(
@@ -261,6 +398,17 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/report}: the run's stored v1 report, verbatim.
+     *
+     * @param runId
+     *            the run id
+     * @return the report JSON
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping(path = "/api/checks/{id}/report", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Get a succeeded run's full JSON report",
             description = "The assembled v1 report document (conformance + dataset details + "
@@ -279,6 +427,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/report-v2}: the run's stored v2 combined-finding report,
+     * verbatim.
+     *
+     * @param runId
+     *            the run id
+     * @return the v2 report JSON
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping(path = "/api/checks/{id}/report-v2", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Get a succeeded run's v2 combined-finding JSON report",
             description = "The v2 report: one object per finding (carrying its location plus its "
@@ -300,6 +460,19 @@ public class CheckController
     /** MIME type for an {@code .xlsx} workbook. */
     static final String XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
+    /**
+     * {@code GET /api/checks/{id}/report} with {@code Accept} set to the XLSX media type: the run's
+     * report as a workbook attachment. The pre-rendered workbook is served when stored; otherwise
+     * it is rendered from the stored v2 report on each request.
+     *
+     * @param runId
+     *            the run id
+     * @return the workbook bytes
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping(path = "/api/checks/{id}/report", produces = XLSX_MEDIA_TYPE)
     @Operation(summary = "Download a succeeded run's report as an XLSX workbook",
             description = "Content-negotiated variant of the report endpoint: request it with "
@@ -323,6 +496,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/log}: the run's parsed execution log, which is written
+     * (best-effort) when a run that reached {@code RUNNING} ends.
+     *
+     * @param runId
+     *            the run id
+     * @return the execution log
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             no execution log is stored for the run (409)
+     */
     @GetMapping("/api/checks/{id}/log")
     @Operation(summary = "Get a run's execution log",
             description = "Files (name + size + SHA-256), the configuration, per-domain rules "
@@ -347,6 +532,18 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/log/file}: the stored execution-log file, verbatim, as a JSON
+     * attachment named {@code log-<id>.json}.
+     *
+     * @param runId
+     *            the run id
+     * @return the raw log JSON
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             no execution log is stored for the run (409)
+     */
     @GetMapping(path = "/api/checks/{id}/log/file", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Download a run's raw execution-log file",
             description = "The verbatim, pretty-printed log-<id>.json file, served as an attachment.")
@@ -372,6 +569,19 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/log/lines}: the run's in-memory log lines from offset
+     * {@code from} (clamped to the available range), with the cursor to poll from next and whether
+     * the run is terminal. Available in any state; a run restored after a restart has no lines.
+     *
+     * @param runId
+     *            the run id
+     * @param from
+     *            the index of the first line wanted; defaults to 0
+     * @return the lines, the next cursor and the terminal flag
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     */
     @GetMapping("/api/checks/{id}/log/lines")
     @Operation(summary = "Get a run's live execution-log lines",
             description = "The run's log lines accumulated so far (INFO/WARN/DEBUG and any "
@@ -392,6 +602,21 @@ public class CheckController
     }
 
 
+    /**
+     * {@code GET /api/checks/{id}/rules/{coreId}/definition}: the stored definition of one rule of
+     * a succeeded run, as {@link ReportStore#ruleDefinition(String, String)} resolves it (an
+     * expanded id with no entry of its own falls back to its base id).
+     *
+     * @param runId
+     *            the run id
+     * @param coreId
+     *            the rule's CORE id, or the expanded id of a generated rule
+     * @return the definition JSON
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run, or no definition for the id (404)
+     * @throws RunConflictException
+     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     */
     @GetMapping(path = "/api/checks/{id}/rules/{coreId}/definition",
             produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Get the run-scoped source + expanded definition of one rule",
@@ -439,6 +664,19 @@ public class CheckController
     }
 
 
+    /**
+     * {@code DELETE /api/checks/{id}}: removes a terminal run from the index and deletes its stored
+     * artifacts (reports, workbook, execution log, rule definitions, run record); answers 204. A
+     * file that cannot be deleted is logged, not reported.
+     *
+     * @param runId
+     *            the run id
+     * @return an empty 204 response
+     * @throws net.cumba.corej.rest.run.RunNotFoundException
+     *             unknown run (404)
+     * @throws RunConflictException
+     *             the run is still {@code PENDING} or {@code RUNNING} (409)
+     */
     @DeleteMapping("/api/checks/{id}")
     @Operation(summary = "Delete a check run and its report",
             description = "Rejected (409) while the run is PENDING or RUNNING — cancel it first.")

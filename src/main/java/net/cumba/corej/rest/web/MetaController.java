@@ -58,6 +58,12 @@ public class MetaController
     }
 
 
+    /**
+     * Spring constructor.
+     *
+     * @param aProperties
+     *            the service configuration: the configured metadata store and the seeding switch
+     */
     @Autowired
     public MetaController(CorejProperties aProperties)
     {
@@ -78,6 +84,15 @@ public class MetaController
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
+    /**
+     * {@code GET /api/meta/run-options}: the run form's valid values, read from the effective rules
+     * directory's package manifest and from the catalogue of the metadata store the runs read.
+     *
+     * @return the packages, the Define-XML versions and the metadata products
+     * @throws ResponseStatusException
+     *             with HTTP 503 when that metadata store has a format this engine refuses; the
+     *             reason names the problem and this deployment's remedy
+     */
     @GetMapping("/run-options")
     @Operation(summary = "Valid values for the run form",
             description = "The selectable rule PACKAGES (short names, each with the CDISC Library "
@@ -136,6 +151,17 @@ public class MetaController
     }
 
 
+    /**
+     * {@code GET /api/meta/rules?package=<name>}: the rule ids of one rule package, sorted, each
+     * with the first description seen for it ({@code null} when the rule has none), plus the sorted
+     * {@code Use_Case} codes of the rules whose value the loader would accept.
+     *
+     * @param packageName
+     *            the package short name; the file read is {@code rules-<name>.json} in the
+     *            effective rules directory
+     * @return the options; both lists are empty when no such file exists or it cannot be read (the
+     *         read failure is logged, the answer is still 200)
+     */
     @GetMapping("/rules")
     @Operation(summary = "Rule ids (with descriptions) and use cases for one rule package",
             description = "The CORE rule ids in the named package (each with its description, for "

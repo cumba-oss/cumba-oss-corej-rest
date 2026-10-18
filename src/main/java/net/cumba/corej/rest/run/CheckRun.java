@@ -82,6 +82,16 @@ public final class CheckRun
 
     private volatile @Nullable Future<?> future;
 
+    /**
+     * Creates a new {@code PENDING} run stamped with the current time.
+     *
+     * @param id
+     *            the run id
+     * @param sessionId
+     *            the session whose files the run checks
+     * @param request
+     *            the run's parameters
+     */
     public CheckRun(String id, String sessionId, CheckRunRequest request)
     {
         this(id, sessionId, request, Instant.now());
@@ -231,6 +241,9 @@ public final class CheckRun
     }
 
 
+    /**
+     * Counts one more executed rule; safe to call from engine worker threads.
+     */
     public void incrementRulesExecuted()
     {
         rulesExecuted.incrementAndGet();
@@ -322,6 +335,10 @@ public final class CheckRun
     // ------------------------------------------------------------------
 
 
+    /**
+     * Transitions {@code PENDING} to {@code RUNNING} and records the start time; a no-op in any
+     * other state, so a run cancelled while queued stays cancelled.
+     */
     public void markRunning()
     {
         synchronized (statusLock)
@@ -335,6 +352,14 @@ public final class CheckRun
     }
 
 
+    /**
+     * Transitions to {@code SUCCEEDED} from any non-terminal state, keeping the engine result and
+     * taking the authoritative {@link #findingCount()} from it; a no-op once the run is terminal.
+     *
+     * @param result
+     *            the engine result; {@code null} leaves both the result and the finding count
+     *            {@code null}
+     */
     public void markSucceeded(@Nullable StudyValidationResult result)
     {
         synchronized (statusLock)
@@ -350,6 +375,13 @@ public final class CheckRun
     }
 
 
+    /**
+     * Transitions to {@code FAILED} from any non-terminal state, recording the message and the
+     * finish time; a no-op once the run is terminal.
+     *
+     * @param message
+     *            the failure description reported for the run
+     */
     public void markFailed(String message)
     {
         synchronized (statusLock)

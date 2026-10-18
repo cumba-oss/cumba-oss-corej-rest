@@ -38,6 +38,17 @@ public class StudyValidationCheckRunner implements CheckRunner
 
     private final RunLogDebugCapture debugCapture;
 
+    /**
+     * Spring constructor; stores the injected collaborators and validates nothing.
+     *
+     * @param sessions
+     *            resolves a run's session (its staging directory is the data library)
+     * @param properties
+     *            the service configuration (engine limits, the configured metadata store)
+     * @param debugCapture
+     *            supplies the task decorator that carries the run's log sink onto engine worker
+     *            threads
+     */
     public StudyValidationCheckRunner(net.cumba.corej.rest.session.SessionRegistry sessions,
             net.cumba.corej.rest.config.CorejProperties properties, RunLogDebugCapture debugCapture)
     {

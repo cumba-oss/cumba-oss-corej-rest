@@ -9,6 +9,14 @@ public final class InvalidFilenameException extends RuntimeException
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception with a message naming the rejected name and the reason.
+     *
+     * @param filename
+     *            the file name as supplied
+     * @param reason
+     *            why the name was rejected
+     */
     public InvalidFilenameException(String filename, String reason)
     {
         super("Invalid filename '" + filename + "': " + reason);

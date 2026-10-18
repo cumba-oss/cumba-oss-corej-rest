@@ -53,6 +53,16 @@ public class SessionRegistry
 
     private boolean baseDirIsTemp;
 
+    /**
+     * Spring constructor; stores the collaborators and validates nothing. The staging base
+     * directory is resolved, and persisted sessions are reloaded, at {@code @PostConstruct}.
+     *
+     * @param properties
+     *            the service configuration (session directory, upload limits, rehydration switch)
+     * @param runGuard
+     *            every {@link SessionRunGuard} bean, consulted lazily on deletion; with none,
+     *            deletion is never vetoed
+     */
     public SessionRegistry(CorejProperties properties, ObjectProvider<SessionRunGuard> runGuard)
     {
         this.properties = properties;

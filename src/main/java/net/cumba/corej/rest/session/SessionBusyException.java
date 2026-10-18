@@ -9,6 +9,12 @@ public final class SessionBusyException extends RuntimeException
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception with a message naming the session.
+     *
+     * @param sessionId
+     *            the session that still has in-flight runs
+     */
     public SessionBusyException(String sessionId)
     {
         super("Session has in-flight runs and cannot be deleted: " + sessionId);

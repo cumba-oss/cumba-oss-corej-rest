@@ -48,6 +48,17 @@ public class UrlFileFetcher
 
     private final HttpClient httpClient;
 
+    /**
+     * Spring constructor: reads the download size cap ({@code corej.sessions.max-download-bytes})
+     * and timeout ({@code corej.sessions.download-timeout}) once, and builds the shared
+     * {@link HttpClient}, which uses the timeout as its connect timeout and follows redirects
+     * except HTTPS to HTTP.
+     *
+     * @param registry
+     *            stages the downloaded files into their session
+     * @param properties
+     *            the service configuration; only the session settings are read
+     */
     public UrlFileFetcher(SessionRegistry registry, CorejProperties properties)
     {
         this.registry = registry;

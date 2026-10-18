@@ -28,6 +28,14 @@ import org.springframework.web.server.ResponseStatusException;
 public class RestExceptionHandler
 {
 
+    /**
+     * Answers an unknown session, session file or check run with HTTP 404.
+     *
+     * @param ex
+     *            the {@link SessionNotFoundException}, {@link SessionFileNotFoundException} or
+     *            {@link RunNotFoundException}
+     * @return a 404 problem whose detail is the exception message
+     */
     @ExceptionHandler(
     {
             SessionNotFoundException.class, SessionFileNotFoundException.class,
@@ -39,6 +47,14 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * HTTP 400 for an invalid upload filename, session name, check-run request or ingest URL.
+     *
+     * @param ex
+     *            the {@link InvalidFilenameException}, {@link InvalidSessionNameException},
+     *            {@link BadRunRequestException} or {@link InvalidUrlException}
+     * @return a 400 problem whose detail is the exception message
+     */
     @ExceptionHandler(
     {
             InvalidFilenameException.class, InvalidSessionNameException.class,
@@ -50,6 +66,13 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * Answers a URL-ingest download over the configured size limit with HTTP 413.
+     *
+     * @param ex
+     *            the exception naming the limit
+     * @return a 413 problem whose detail is the exception message
+     */
     @ExceptionHandler(DownloadTooLargeException.class)
     public ProblemDetail handlePayloadTooLarge(DownloadTooLargeException ex)
     {
@@ -58,6 +81,14 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * Answers a request body that cannot be read or parsed with HTTP 400. The parser's message is
+     * not echoed; the detail is a fixed text.
+     *
+     * @param ex
+     *            the unreadable-body exception (unused beyond selecting this handler)
+     * @return a 400 problem with a fixed detail
+     */
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ProblemDetail handleUnreadableBody(HttpMessageNotReadableException ex)
     {
@@ -66,6 +97,14 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * Answers a server-side storage fault with HTTP 500.
+     *
+     * @param ex
+     *            the storage failure
+     * @return a 500 problem whose detail is the exception message, or a fixed text when the message
+     *         is {@code null} or blank
+     */
     @ExceptionHandler(UncheckedIOException.class)
     public ProblemDetail handleStorageFailure(UncheckedIOException ex)
     {
@@ -84,6 +123,14 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * HTTP 500 for a stored v2 report whose shape the findings projection does not recognise.
+     *
+     * @param ex
+     *            the shape mismatch; its message (with the offending JSON path) is not put in the
+     *            response
+     * @return a 500 problem with a fixed detail
+     */
     @ExceptionHandler(V2ReportFormatException.class)
     public ProblemDetail handleUnrecognisedReportShape(V2ReportFormatException ex)
     {
@@ -95,6 +142,15 @@ public class RestExceptionHandler
     }
 
 
+    /**
+     * Answers a duplicate upload, the deletion of a session with in-flight runs, or a run-state
+     * conflict with HTTP 409.
+     *
+     * @param ex
+     *            the {@link DuplicateFileException}, {@link SessionBusyException} or
+     *            {@link RunConflictException}
+     * @return a 409 problem whose detail is the exception message
+     */
     @ExceptionHandler(
     {
             DuplicateFileException.class, SessionBusyException.class, RunConflictException.class

@@ -10,6 +10,12 @@ public final class RunConflictException extends RuntimeException
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception; the message becomes the problem detail of the 409 response.
+     *
+     * @param message
+     *            the conflict, naming the run and its state
+     */
     public RunConflictException(String message)
     {
         super(message);

@@ -16,6 +16,13 @@ public class V2ReportFormatException extends RuntimeException
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception. The REST layer answers it with HTTP 500 and a fixed detail text, not
+     * with this message.
+     *
+     * @param aMessage
+     *            the diagnosis, naming the offending JSON path of the stored report
+     */
     public V2ReportFormatException(String aMessage)
     {
         super(aMessage);

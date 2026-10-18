@@ -61,6 +61,20 @@ public final class BrandResourceConfig implements WebMvcConfigurer
 
     private final @Nullable String location;
 
+    /**
+     * Spring constructor: takes the brand settings from the injected {@link CorejProperties} and
+     * resolves where {@code /brand/**} is served from, once, at start-up.
+     *
+     * @param aProperties
+     *            the service configuration; only its {@code corej.brand} group is read
+     * @param aLoader
+     *            loads the bundled SPA index and the packaged brands
+     * @param aEnvironment
+     *            checked for a stray value of the {@code corej.brand} object itself
+     * @throws IllegalStateException
+     *             when {@code corej.brand} carries a value, or, in a build with the bundled SPA,
+     *             when the brand name is invalid or names no available brand
+     */
     @Autowired
     public BrandResourceConfig(CorejProperties aProperties, ResourceLoader aLoader,
             Environment aEnvironment)

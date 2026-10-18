@@ -54,6 +54,14 @@ public class SessionController
 
     private final UrlFileFetcher urlFileFetcher;
 
+    /**
+     * Spring constructor; stores the injected collaborators.
+     *
+     * @param registry
+     *            the session registry every endpoint works on
+     * @param urlFileFetcher
+     *            performs the server-side downloads of the from-URL endpoint
+     */
     public SessionController(SessionRegistry registry, UrlFileFetcher urlFileFetcher)
     {
         this.registry = registry;
@@ -61,6 +69,17 @@ public class SessionController
     }
 
 
+    /**
+     * {@code POST /api/sessions}: creates a session with a fresh id and an empty staging directory
+     * and answers 201 with its location ({@code /api/sessions/<id>}).
+     *
+     * @param request
+     *            optional body; {@code null}, or a {@code null} or blank name, creates an unnamed
+     *            session
+     * @return 201 with the session id and its (trimmed) name
+     * @throws net.cumba.corej.rest.session.InvalidSessionNameException
+     *             the trimmed name is too long or contains control characters (400)
+     */
     @PostMapping
     @Operation(summary = "Create a new upload session",
             description = "Optionally names the session via a JSON body { name }; an empty body "
@@ -79,6 +98,11 @@ public class SessionController
     }
 
 
+    /**
+     * {@code GET /api/sessions}: a summary of every live session, newest first, ties broken by id.
+     *
+     * @return the summaries; empty when there are no sessions
+     */
     @GetMapping
     @Operation(summary = "List upload sessions",
             description = "Returns a summary of every live session, most recently created first.")
@@ -90,6 +114,20 @@ public class SessionController
     }
 
 
+    /**
+     * {@code PATCH /api/sessions/{id}}: sets the session's display name, or clears it when the name
+     * is {@code null} or blank, and refreshes its manifest. Not gated by in-flight runs.
+     *
+     * @param id
+     *            the session id
+     * @param request
+     *            the new name
+     * @return the updated session summary
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.InvalidSessionNameException
+     *             the trimmed name is too long or contains control characters (400)
+     */
     @PatchMapping(path = "/{id}", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Rename a session",
             description = "Sets or clears (blank/null) the session's display name. Not gated by "
@@ -107,6 +145,27 @@ public class SessionController
     }
 
 
+    /**
+     * {@code POST /api/sessions/{id}/files} (multipart): stages the uploaded {@code file} part
+     * under the bare {@code filename} and refreshes the session's manifest; answers 201. The upload
+     * stream is closed here.
+     *
+     * @param id
+     *            the session id
+     * @param filename
+     *            the bare name to store the file under
+     * @param file
+     *            the uploaded content
+     * @return 201 with the session id and the stored name and size; no define-reference expansion
+     * @throws IOException
+     *             when the upload cannot be read or stored (500)
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.InvalidFilenameException
+     *             a blank name or one carrying a path component (400)
+     * @throws net.cumba.corej.rest.session.DuplicateFileException
+     *             the name is already staged in the session (409)
+     */
     @PostMapping(path = "/{id}/files", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @Operation(summary = "Stage a file into a session",
             description = "Uploads one file under the given bare filename. The filename must not carry a path"
@@ -134,6 +193,30 @@ public class SessionController
     }
 
 
+    /**
+     * {@code POST /api/sessions/{id}/files/from-url}: the server downloads the URL into the session
+     * (see {@link UrlFileFetcher#fetch(String, String, String)}) and answers 201. When the staged
+     * file is named {@code define.xml}, the datasets it references are downloaded too, best-effort;
+     * the response lists which of them were staged and which were skipped, with the reason.
+     *
+     * @param id
+     *            the session id
+     * @param request
+     *            the URL and an optional bare filename (derived from the URL path when blank)
+     * @return 201 with the staged file's name and size and the define-reference outcome
+     * @throws IOException
+     *             on a transport or storage failure (500)
+     * @throws net.cumba.corej.rest.session.InvalidUrlException
+     *             a missing, malformed or non-http(s) URL, or a non-2xx remote answer (400)
+     * @throws net.cumba.corej.rest.session.DownloadTooLargeException
+     *             the download exceeds {@code corej.sessions.max-download-bytes} (413)
+     * @throws net.cumba.corej.rest.session.InvalidFilenameException
+     *             an invalid file name (400)
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.DuplicateFileException
+     *             the name is already staged in the session (409)
+     */
     @PostMapping(path = "/{id}/files/from-url", consumes = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Stage a file into a session by URL",
             description = "The server downloads the http/https URL into the session under the given "
@@ -169,6 +252,18 @@ public class SessionController
     }
 
 
+    /**
+     * {@code DELETE /api/sessions/{id}}: removes the session, its staging directory and its
+     * manifest; answers 204. A file or manifest that cannot be deleted is logged, not reported.
+     *
+     * @param id
+     *            the session id
+     * @return an empty 204 response
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.SessionBusyException
+     *             the session has a {@code PENDING} or {@code RUNNING} run (409)
+     */
     @DeleteMapping("/{id}")
     @Operation(summary = "Delete a session and its staged files",
             description = "Rejected (409) while any of the session's check runs are PENDING or RUNNING.")
@@ -186,6 +281,20 @@ public class SessionController
     }
 
 
+    /**
+     * {@code DELETE /api/sessions/{id}/files}: removes every staged file, keeps the now empty
+     * session and refreshes its manifest; answers 204.
+     *
+     * @param id
+     *            the session id
+     * @return an empty 204 response
+     * @throws IOException
+     *             when a staged file cannot be deleted (500)
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.SessionBusyException
+     *             the session has a {@code PENDING} or {@code RUNNING} run (409)
+     */
     @DeleteMapping("/{id}/files")
     @Operation(summary = "Delete all staged files from a session",
             description = "Removes every staged file but keeps the (empty) session. Rejected (409) "
@@ -204,6 +313,26 @@ public class SessionController
     }
 
 
+    /**
+     * {@code DELETE /api/sessions/{id}/files/{filename}}: removes one staged file and refreshes the
+     * session's manifest; answers 204.
+     *
+     * @param id
+     *            the session id
+     * @param filename
+     *            the bare name of the staged file
+     * @return an empty 204 response
+     * @throws IOException
+     *             when the file cannot be deleted (500)
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.SessionBusyException
+     *             the session has a {@code PENDING} or {@code RUNNING} run (409)
+     * @throws net.cumba.corej.rest.session.InvalidFilenameException
+     *             a blank name or one carrying a path component (400)
+     * @throws net.cumba.corej.rest.session.SessionFileNotFoundException
+     *             no such file in the session (404)
+     */
     @DeleteMapping("/{id}/files/{filename}")
     @Operation(summary = "Delete one staged file from a session",
             description = "Removes the file with the given bare name. Rejected (409) while any of "
@@ -226,6 +355,23 @@ public class SessionController
     }
 
 
+    /**
+     * {@code GET /api/sessions/{id}/files/{filename}/define-version}: parses the staged file and
+     * reports its Define-XML version. A file that is not XML or cannot be parsed is not an error:
+     * both response fields are then {@code null}.
+     *
+     * @param id
+     *            the session id
+     * @param filename
+     *            the bare name of a staged file
+     * @return the detected version label and {@code def:DefineVersion}, or two {@code null}s
+     * @throws net.cumba.corej.rest.session.SessionNotFoundException
+     *             unknown session (404)
+     * @throws net.cumba.corej.rest.session.InvalidFilenameException
+     *             a blank name or one carrying a path component (400)
+     * @throws net.cumba.corej.rest.session.SessionFileNotFoundException
+     *             no such file in the session (404)
+     */
     @GetMapping("/{id}/files/{filename}/define-version")
     @Operation(summary = "Detect the Define-XML version of a staged file",
             description = "Parses the named file and reports the detected Define-XML version "

@@ -11,6 +11,13 @@ public record SessionFile(@Schema(description = "Stored (bare) file name") Strin
         @Schema(description = "Upload time (ISO-8601, UTC)") @Nullable String uploadedAt)
 {
 
+    /**
+     * Projects a session's file entry onto the wire shape.
+     *
+     * @param entry
+     *            the stored file entry
+     * @return the DTO; {@code uploadedAt} is {@code null} when the entry carries no upload time
+     */
     public static SessionFile from(Session.FileEntry entry)
     {
         return new SessionFile(entry.filename(), entry.size(),

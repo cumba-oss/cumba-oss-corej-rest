@@ -15,6 +15,12 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 public class CorejRestApplication
 {
 
+    /**
+     * Starts the Spring Boot application.
+     *
+     * @param args
+     *            the command-line arguments, passed unchanged to {@link SpringApplication}
+     */
     public static void main(String[] args)
     {
         SpringApplication.run(CorejRestApplication.class, args);

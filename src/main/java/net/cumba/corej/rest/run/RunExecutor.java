@@ -73,6 +73,25 @@ public class RunExecutor
     /** Whether start-up seeding is on — it decides which remedy {@link #failureMessage} names. */
     private final boolean seedingEnabled;
 
+    /**
+     * Spring constructor: wires the collaborators and creates the worker pool. The pool size is
+     * {@code corej.runs.max-parallel}, at least one; its threads are daemon threads. Whether
+     * start-up seeding is enabled ({@code corej.cache-seed}) is read once here and only steers the
+     * remedy a failure message names.
+     *
+     * @param properties
+     *            the service configuration
+     * @param registry
+     *            where submitted runs are registered and their state persisted
+     * @param runner
+     *            executes a run against the engine
+     * @param reportStore
+     *            persists the run's report artifacts
+     * @param sessions
+     *            resolves a run's session for the execution log
+     * @param debugCapture
+     *            binds the per-run log sink around each execution
+     */
     public RunExecutor(CorejProperties properties, RunRegistry registry, CheckRunner runner,
             ReportStore reportStore, SessionRegistry sessions, RunLogDebugCapture debugCapture)
     {

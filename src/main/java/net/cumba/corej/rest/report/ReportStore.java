@@ -79,6 +79,16 @@ public class ReportStore
 
     private volatile boolean dirIsTemp;
 
+    /**
+     * Spring constructor: reads the cache settings ({@code corej.reports.cache.*}) from the
+     * injected properties and creates the report-tree and findings caches, each bounded to the
+     * configured entry count (at least one). The base directory is resolved later, at
+     * {@code @PostConstruct}.
+     *
+     * @param properties
+     *            the service configuration; the {@code corej.reports} group is read here and at
+     *            initialisation
+     */
     public ReportStore(CorejProperties properties)
     {
         this.properties = properties;

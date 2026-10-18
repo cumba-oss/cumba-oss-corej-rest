@@ -21,6 +21,13 @@ public record SessionSummary(@Schema(description = "Session id") String sessionI
     }
 
 
+    /**
+     * Projects a session onto the wire shape, its files sorted by name.
+     *
+     * @param session
+     *            the session to summarise
+     * @return the summary; {@code fileCount} is the number of entries in {@code files}
+     */
     public static SessionSummary from(Session session)
     {
         List<SessionFile> files = session.files().stream()

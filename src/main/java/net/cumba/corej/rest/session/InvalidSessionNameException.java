@@ -9,6 +9,12 @@ public final class InvalidSessionNameException extends RuntimeException
 
     private static final long serialVersionUID = 1L;
 
+    /**
+     * Creates the exception; its message becomes the problem detail of the 400 response.
+     *
+     * @param reason
+     *            why the name was rejected
+     */
     public InvalidSessionNameException(String reason)
     {
         super("Invalid session name: " + reason);

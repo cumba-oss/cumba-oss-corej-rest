@@ -39,6 +39,15 @@ public class RunRegistry implements SessionRunGuard
     /** F-rest-03: {@code false} when the startup scan of the reports dir did not complete. */
     private volatile boolean rehydrationComplete = true;
 
+    /**
+     * Spring constructor. The index starts empty; it is rebuilt from the persisted records at
+     * {@code @PostConstruct} when {@code corej.persistence.rehydrate-on-startup} is on.
+     *
+     * @param reportStore
+     *            holds the per-run records and the report artifacts
+     * @param properties
+     *            the service configuration; only the persistence settings are read
+     */
     public RunRegistry(ReportStore reportStore, CorejProperties properties)
     {
         this.reportStore = reportStore;
@@ -121,6 +130,13 @@ public class RunRegistry implements SessionRunGuard
     }
 
 
+    /**
+     * Adds the run to the index (replacing any run with the same id) and writes its on-disk record.
+     * A failed record write is logged, not thrown, as in {@link #persist(CheckRun)}.
+     *
+     * @param run
+     *            the run to register
+     */
     public void register(CheckRun run)
     {
         runs.put(run.id(), run);
@@ -163,6 +179,12 @@ public class RunRegistry implements SessionRunGuard
     }
 
 
+    /**
+     * Every registered run, across all sessions, in no particular order.
+     *
+     * @return a live view of the index, not a copy: it reflects later registrations and removals,
+     *         is safe to iterate concurrently with them, and a removal through it removes the run
+     */
     public Collection<CheckRun> all()
     {
         return runs.values();

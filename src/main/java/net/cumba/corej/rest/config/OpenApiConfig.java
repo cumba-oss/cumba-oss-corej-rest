@@ -17,6 +17,12 @@ public class OpenApiConfig
      */
     public static final String API_VERSION = "1.0";
 
+    /**
+     * The OpenAPI document's top-level metadata: title, the contract version {@link #API_VERSION},
+     * a short description of the session workflow, and the licence name.
+     *
+     * @return a new {@link OpenAPI} carrying only the {@code info} block; springdoc adds the paths
+     */
     @Bean
     public OpenAPI corejOpenApi()
     {
