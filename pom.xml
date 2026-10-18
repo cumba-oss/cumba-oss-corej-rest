@@ -151,11 +151,16 @@
             clients validate the same study against different rules. The sha256 values agree
             within each HOST group: this bundle and its twin fetch from GitHub; the internal
             bundles fetch the same tag from their own CI server, whose zips differ in bytes
-            (not in content). check_versions.sh CHECK 4 asserts all of that and that it found
+            (not in content).
+            ⚠ Since 2026-10-18 the twins' GITEA workflow fetches from Gitea too (profile
+            corpus-host-ci-server, active there), and the hashes below are the GITEA assets'
+            of v0.6.0: that tag was released on Gitea only. Re-measure the GitHub assets when
+            the tag is released there; if their bytes differ, a GitHub build fails the hash
+            check until this pair is reconciled (PLAN-oss-twin-corpus-host-activation). check_versions.sh CHECK 4 asserts all of that and that it found
             five.
         -->
-        <dependency.corej-rules.tag>v0.5.0</dependency.corej-rules.tag>
-        <dependency.corej-rules.version>0.5.0</dependency.corej-rules.version>
+        <dependency.corej-rules.tag>v0.6.0</dependency.corej-rules.tag>
+        <dependency.corej-rules.version>0.6.0</dependency.corej-rules.version>
         <!--
             How many rules-draft-*.json the PINNED release ships. Asserted by exact equality in
             verify-corej-rules-staged, so a change in the corpus's release scope cannot pass
@@ -166,7 +171,7 @@
             dependency.corej-rules.tag together.
         -->
         <corej.rules.draft-packages>0</corej.rules.draft-packages>
-        <dependency.corej-rules.sha256>6476cd0ff539d2d6ea231c370b5c6cb60e437d66f4e06ea14cf8efd197e8f226</dependency.corej-rules.sha256>
+        <dependency.corej-rules.sha256>652aa2fc7aabd5a6be1e50e51578309c1a8cb11bdb6616a0a48091fb25ee81f0</dependency.corej-rules.sha256>
         <!--
             The Define-XML conformance corpus: a SECOND asset of the SAME release, hence no
             tag or version of its own, only its own hash.
@@ -177,7 +182,7 @@
             (family, standard, version), this one (family, version), since for Define-XML the
             standard is always Define-XML.
         -->
-        <dependency.corej-rules-define.sha256>020372c5339fccec147603dc9f68f016cf7ff2c4600eed22557ddcd2effea7a0</dependency.corej-rules-define.sha256>
+        <dependency.corej-rules-define.sha256>4393ab35ba06dc8d96d34b5bc84253db345c6ef5966f13f2c18c70591cc1f725</dependency.corej-rules-define.sha256>
         <!--
             The host the corpus is downloaded from. GitHub by default, for this repository's
             GitHub workflow and for anyone building it outside. The corpus-host-ci-server
@@ -1418,10 +1423,11 @@
             sends nothing over HTTPS) and fails first, by name, when the token is missing.
             No header is ever sent to GitHub: the profile is off there.
 
-            ⚠ DORMANT: no workflow sets CUMBA_CORPUS_SERVER yet. The pinned sha256 values are
-            the GitHub assets', and a corpus tag released before its zips were made
-            reproducible ships different bytes on the two hosts, so an active switch would fail
-            the hash check. It is enabled once a corpus tag ships identical bytes on both.
+            ⭐ ACTIVE in the Gitea workflow since 2026-10-18 (owner: Gitea CI runs always take
+            the corpus from the internal Gitea); the GitHub workflow leaves it off. The pinned
+            sha256 values are then the Gitea assets'. A corpus tag released before its zips
+            were made reproducible ships different bytes on the two hosts, so whether one pair
+            serves both hosts is measured per tag (PLAN-oss-twin-corpus-host-activation).
         -->
         <profile>
             <id>corpus-host-ci-server</id>

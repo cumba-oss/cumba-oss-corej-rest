@@ -49,13 +49,15 @@ jobs:
     outputs:
       version: ${{ steps.ver.outputs.version }}
     env:
-      # The rule corpus is downloaded from GitHub here, exactly as in the GitHub
-      # workflow. The pom's corpus-host-ci-server profile can fetch it from this CI
-      # server's own releases instead, switched on by setting
-      #   CUMBA_CORPUS_SERVER: ${{ github.server_url }}
-      #   CUMBA_GITEA_TOKEN:   <a read token for the corpus repository>
-      # It is DORMANT on purpose: the pinned sha256 values are the GitHub assets', and
-      # a corpus tag must first ship identical bytes on both hosts.
+      # The rule corpus is downloaded from THIS CI server's own release of
+      # cumba-oss-corej-rules, not from GitHub: setting CUMBA_CORPUS_SERVER activates
+      # the pom's corpus-host-ci-server profile (owner, 2026-10-18: Gitea CI runs always
+      # take the corpus from the internal Gitea). The repository is private there, so
+      # the profile sends CUMBA_GITEA_TOKEN as an Authorization header and fails by
+      # name when it is empty. SUB_REPO_TOKEN is the read token the internal clients
+      # use for the same download.
+      CUMBA_CORPUS_SERVER: ${{ github.server_url }}
+      CUMBA_GITEA_TOKEN: ${{ secrets.SUB_REPO_TOKEN }}
       NEXUS_USER: ${{ secrets.NEXUS_USER }}
       NEXUS_PASS: ${{ secrets.NEXUS_PASS }}
       # Maven CI gates shared by the cheap-to-medium passes (compile, unit
