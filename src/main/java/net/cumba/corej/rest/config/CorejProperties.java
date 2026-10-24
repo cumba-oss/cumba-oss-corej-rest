@@ -135,10 +135,19 @@ public class CorejProperties
         private long maxDownloadBytes = 500L * 1024 * 1024;
 
         /**
-         * The deadline of a whole URL ingest download — connect, response headers and body; a
-         * download still running then is aborted and its partial file removed. Default 60s.
+         * URL ingest: bounds connect and the wait for the response headers, and is the longest the
+         * body may STALL — no byte arriving — before the download fails and its partial file is
+         * removed. A body that keeps arriving, however slowly, is bounded by
+         * {@link #downloadMaxDuration} instead. Default 60s; must be positive.
          */
         private Duration downloadTimeout = Duration.ofSeconds(60);
+
+        /**
+         * URL ingest: the longest the whole body may take, however steadily it arrives (a body
+         * trickling in below the stall bound); a download still running then fails and its partial
+         * file is removed. Default 30 minutes; must be positive.
+         */
+        private Duration downloadMaxDuration = Duration.ofMinutes(30);
 
         public @Nullable String getDir()
         {
@@ -173,6 +182,18 @@ public class CorejProperties
         public void setDownloadTimeout(Duration downloadTimeout)
         {
             this.downloadTimeout = downloadTimeout;
+        }
+
+
+        public Duration getDownloadMaxDuration()
+        {
+            return downloadMaxDuration;
+        }
+
+
+        public void setDownloadMaxDuration(Duration downloadMaxDuration)
+        {
+            this.downloadMaxDuration = downloadMaxDuration;
         }
     }
 

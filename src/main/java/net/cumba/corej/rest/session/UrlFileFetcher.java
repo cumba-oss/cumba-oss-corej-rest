@@ -18,13 +18,15 @@ import java.util.Objects;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import net.cumba.cdisc.define.DefineSupport;
 import net.cumba.cdisc.define.DefineXmlParser;
 import net.cumba.cdisc.define.ODM;
 import net.cumba.corej.rest.config.CorejProperties;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -33,16 +35,19 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * The download is bounded by {@code corej.sessions.max-download-bytes} (streamed and aborted if
- * exceeded — the partial file is removed) and {@code corej.sessions.download-timeout}, which bounds
- * the WHOLE download: connect, response headers and body (RS17 — a body trickling in, or stalling,
- * is aborted at the deadline and its partial file removed). The session is resolved before anything
- * is requested (RS18). The JDK {@link HttpClient} honours the JVM's global proxy system properties
+ * exceeded — the partial file is removed), by {@code corej.sessions.download-timeout} — connect,
+ * the wait for the response headers, and the longest the body may stall with no byte arriving — and
+ * by {@code corej.sessions.download-max-duration}, the longest the whole body may take however
+ * steadily it arrives (RS17; owner 2026-10-24: a slow but steady download must not fail at the
+ * stall bound). Either failure is an {@link HttpTimeoutException} naming its property, and the
+ * partial file is removed. The session is resolved before anything is requested (RS18). The JDK
+ * {@link HttpClient} honours the JVM's global proxy system properties
  * ({@code http.proxyHost}/{@code https.proxyHost}/…); there is no app-level proxy or auth
  * configuration. Private/loopback hosts are not specially blocked — this is an internal tool.
  * </p>
  */
 @Component
-public class UrlFileFetcher
+public final class UrlFileFetcher
 {
 
     private static final Logger LOG = LoggerFactory.getLogger(UrlFileFetcher.class);
@@ -53,17 +58,29 @@ public class UrlFileFetcher
      */
     private static final ScheduledThreadPoolExecutor DEADLINES = deadlines();
 
+    static final String TIMEOUT_PROPERTY = "corej.sessions.download-timeout";
+
+    static final String MAX_DURATION_PROPERTY = "corej.sessions.download-max-duration";
+
     private final SessionRegistry registry;
 
     private final long maxBytes;
 
+    /** Connect and response-header timeout. */
     private final Duration timeout;
+
+    /** The longest the body may go without a byte. */
+    private final Duration stall;
+
+    /** The longest the whole body may take. */
+    private final Duration maxDuration;
 
     private final HttpClient httpClient;
 
     /**
-     * Spring constructor: reads the download size cap ({@code corej.sessions.max-download-bytes})
-     * and timeout ({@code corej.sessions.download-timeout}) once, and builds the shared
+     * Spring constructor: reads the download size cap ({@code corej.sessions.max-download-bytes}),
+     * the timeout ({@code corej.sessions.download-timeout}: connect, headers and body stall) and
+     * the body's cap ({@code corej.sessions.download-max-duration}) once, and builds the shared
      * {@link HttpClient}, which uses the timeout as its connect timeout and follows redirects
      * except HTTPS to HTTP.
      *
@@ -71,12 +88,32 @@ public class UrlFileFetcher
      *            stages the downloaded files into their session
      * @param properties
      *            the service configuration; only the session settings are read
+     * @throws IllegalArgumentException
+     *             when the timeout or the maximum duration is zero or negative (refused at
+     *             start-up)
      */
+    @Autowired
     public UrlFileFetcher(SessionRegistry registry, CorejProperties properties)
     {
+        this(registry, properties.getSessions().getMaxDownloadBytes(),
+                properties.getSessions().getDownloadTimeout(),
+                properties.getSessions().getDownloadTimeout(),
+                properties.getSessions().getDownloadMaxDuration());
+    }
+
+
+    /**
+     * The test seam: the header timeout apart from the body's stall bound, so a test can drive a
+     * millisecond stall without a millisecond header wait.
+     */
+    UrlFileFetcher(SessionRegistry registry, long maxBytes, Duration headerTimeout, Duration stall,
+            Duration maxDuration)
+    {
         this.registry = registry;
-        this.maxBytes = properties.getSessions().getMaxDownloadBytes();
-        this.timeout = properties.getSessions().getDownloadTimeout();
+        this.maxBytes = maxBytes;
+        this.timeout = positive(headerTimeout, TIMEOUT_PROPERTY);
+        this.stall = positive(stall, TIMEOUT_PROPERTY);
+        this.maxDuration = positive(maxDuration, MAX_DURATION_PROPERTY);
         this.httpClient = HttpClient.newBuilder().connectTimeout(timeout)
                 .followRedirects(HttpClient.Redirect.NORMAL).build();
     }
@@ -123,7 +160,6 @@ public class UrlFileFetcher
      */
     private Session.FileEntry download(String sessionId, URI uri, String name) throws IOException
     {
-        long deadline = System.nanoTime() + timeout.toNanos();
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(timeout).GET().build();
         HttpResponse<InputStream> response;
         try
@@ -142,23 +178,19 @@ public class UrlFileFetcher
                 throw new InvalidUrlException(
                         "Remote returned HTTP " + response.statusCode() + " for " + uri);
             }
-            AtomicBoolean expired = new AtomicBoolean();
-            ScheduledFuture<?> watchdog = DEADLINES.schedule(() ->
-            {
-                expired.set(true);
-                closeQuietly(body);
-            }, Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-            try (InputStream capped = new LimitedInputStream(body, maxBytes))
+            Watchdog watchdog = new Watchdog(body);
+            watchdog.arm(Math.min(stall.toNanos(), maxDuration.toNanos()));
+            try (InputStream capped = new LimitedInputStream(body, maxBytes, watchdog))
             {
                 return registry.addFile(sessionId, name, capped);
             }
             catch (IOException e)
             {
-                if (expired.get())
+                String why = watchdog.expired.get();
+                if (why != null)
                 {
-                    HttpTimeoutException late = new HttpTimeoutException("Download of " + uri
-                            + " did not complete within corej.sessions.download-timeout (" + timeout
-                            + ")");
+                    HttpTimeoutException late = new HttpTimeoutException(
+                            "Download of " + uri + why);
                     late.initCause(e);
                     throw late;
                 }
@@ -166,11 +198,104 @@ public class UrlFileFetcher
             }
             finally
             {
-                watchdog.cancel(false);
+                watchdog.cancel();
             }
         }
     }
 
+
+    private static Duration positive(Duration aValue, String aProperty)
+    {
+        if (aValue.isNegative() || aValue.isZero())
+        {
+            throw new IllegalArgumentException(aProperty + " must be positive, not " + aValue);
+        }
+        return aValue;
+    }
+
+    /**
+     * The body's two bounds on one scheduled task: it fires at whichever comes first of "no byte
+     * for {@link #stall}" and "{@link #maxDuration} since the headers", closes the body when one
+     * passed (a close from another thread ends a blocked read), and otherwise re-arms itself for
+     * the next possible expiry. Each byte read only records the time — no rescheduling per read.
+     */
+    private final class Watchdog implements Runnable
+    {
+
+        private final InputStream body;
+
+        private final long started = System.nanoTime();
+
+        private volatile long lastByte = started;
+
+        /** The expiry's explanation, set once by the task; null while the download may run. */
+        final AtomicReference<String> expired = new AtomicReference<>();
+
+        private volatile boolean done;
+
+        private volatile @Nullable ScheduledFuture<?> next;
+
+        Watchdog(InputStream aBody)
+        {
+            body = aBody;
+        }
+
+
+        void progress()
+        {
+            lastByte = System.nanoTime();
+        }
+
+
+        void arm(long aDelayNanos)
+        {
+            next = DEADLINES.schedule(this, Math.max(0L, aDelayNanos), TimeUnit.NANOSECONDS);
+        }
+
+
+        void cancel()
+        {
+            done = true;
+            ScheduledFuture<?> f = next;
+            if (f != null)
+            {
+                f.cancel(false);
+            }
+        }
+
+
+        @Override
+        public void run()
+        {
+            if (done)
+            {
+                return;
+            }
+            long now = System.nanoTime();
+            long capAt = started + maxDuration.toNanos();
+            long stallAt = lastByte + stall.toNanos();
+            if (now - capAt >= 0)
+            {
+                expire(" did not complete within " + MAX_DURATION_PROPERTY + " (" + maxDuration
+                        + ")");
+            }
+            else if (now - stallAt >= 0)
+            {
+                expire(" stalled: no data for " + stall + " (" + TIMEOUT_PROPERTY + ")");
+            }
+            else
+            {
+                arm(Math.min(capAt, stallAt) - now);
+            }
+        }
+
+
+        private void expire(String aWhy)
+        {
+            expired.set(aWhy);
+            closeQuietly(body);
+        }
+    }
 
     private static void closeQuietly(InputStream aBody)
     {
@@ -368,12 +493,15 @@ public class UrlFileFetcher
 
         private final long limit;
 
+        private final Watchdog watchdog;
+
         private long count;
 
-        LimitedInputStream(InputStream in, long limit)
+        LimitedInputStream(InputStream in, long limit, Watchdog watchdog)
         {
             super(in);
             this.limit = limit;
+            this.watchdog = watchdog;
         }
 
 
@@ -403,6 +531,7 @@ public class UrlFileFetcher
 
         private void tally(int n)
         {
+            watchdog.progress();
             count += n;
             if (count > limit)
             {

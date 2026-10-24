@@ -31,6 +31,12 @@ corej:
   # allocated at startup and removed on shutdown. To override, uncomment:
   #   sessions:
   #     dir: /var/lib/corej/sessions
+  # URL ingest (POST /api/sessions/{id}/files/from-url) is bounded three ways; the partial file
+  # is removed on any of them. Both durations must be positive (start-up refuses 0 or less).
+  #     max-download-bytes: 524288000  # the size cap (500 MiB)
+  #     download-timeout: 60s          # connect + response headers, and the longest the body
+  #                                    # may stall (no byte arriving)
+  #     download-max-duration: 30m     # the whole body, however steadily it arrives
   # Cross-restart persistence: when sessions.dir / reports.dir are configured (persistent
   # directories, and kept distinct from each other), sessions (with their uploaded files) and runs
   # are rebuilt from their on-disk manifests at startup, so they survive a restart. Set
