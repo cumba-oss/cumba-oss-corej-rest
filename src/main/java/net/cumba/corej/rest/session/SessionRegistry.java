@@ -256,10 +256,13 @@ public class SessionRegistry
      */
     public Session rename(String sessionId, @Nullable String name)
     {
-        Session session = get(sessionId);
-        session.setName(normalizeName(name));
-        writeManifest(session);
-        return session;
+        // under the session's lock: a rename racing a delete must not write the manifest back
+        return withSessionLocked(sessionId, session ->
+        {
+            session.setName(normalizeName(name));
+            writeManifest(session);
+            return session;
+        });
     }
 
 
@@ -325,7 +328,13 @@ public class SessionRegistry
 
 
     /**
-     * Add an uploaded file to a session under a bare {@code filename}.
+     * Add an uploaded file to a session under a bare {@code filename}. Runs under the session's
+     * lock (see {@link #withSessionLocked}): a delete of the session waits for the upload to finish
+     * and then removes the file with it, instead of removing the session mid-upload and having the
+     * upload write its manifest back (an orphan for a deleted session, answered as a success). The
+     * lock is held while the content streams; that blocks only the same session's delete, file
+     * deletion, rename and run start, and a URL download under it is bounded by
+     * {@code corej.sessions.download-timeout}.
      *
      * @throws SessionNotFoundException
      *             unknown session
@@ -337,13 +346,15 @@ public class SessionRegistry
     public Session.FileEntry addFile(String sessionId, String filename, InputStream content)
         throws IOException
     {
-        Session session = get(sessionId);
-        String bare = validateFilename(filename);
-        Session.FileEntry entry = session.addFile(bare, content);
-        // Refresh the manifest only after the file is fully written, so a DuplicateFileException or
-        // a failed copy never rewrites it.
-        writeManifest(session);
-        return entry;
+        return withSessionLocked(sessionId, session ->
+        {
+            String bare = validateFilename(filename);
+            Session.FileEntry entry = session.addFile(bare, content);
+            // Refresh the manifest only after the file is fully written, so a
+            // DuplicateFileException or a failed copy never rewrites it.
+            writeManifest(session);
+            return entry;
+        });
     }
 
     /**
@@ -371,10 +382,11 @@ public class SessionRegistry
     }
 
     /**
-     * Runs {@code action} on the live session under the session's lock (RS15). Starting a run and
-     * deleting the session or its files take this lock, so the in-flight check of a delete and its
-     * removal are never split by a run start: the start either completes first (the delete then
-     * sees the run in flight) or waits and finds the session gone.
+     * Runs {@code action} on the live session under the session's lock (RS15). Starting a run,
+     * adding a file, renaming, and deleting the session or its files take this lock, so the
+     * in-flight check of a delete and its removal are never split by a run start, and no upload or
+     * rename writes the manifest of a session a delete removed: the other side either completes
+     * first or waits and finds the session gone.
      *
      * @throws SessionNotFoundException
      *             unknown session, or one deleted while this call waited for the lock

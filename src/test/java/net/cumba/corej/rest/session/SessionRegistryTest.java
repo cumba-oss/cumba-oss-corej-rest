@@ -12,6 +12,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import net.cumba.corej.rest.config.CorejProperties;
 import org.junit.jupiter.api.Test;
@@ -268,6 +271,93 @@ class SessionRegistryTest
         {
             assertThat(f.path()).exists();
         }
+    }
+
+
+    @Test
+    void anUploadRacingADeleteNeverLeavesTheDeletedSessionBehind(@TempDir Path tmp) throws Exception
+    {
+        // F4 follow-up (RS15's sibling): addFile streamed into the session and rewrote its
+        // manifest with no lock against delete, so a delete landing mid-upload removed the
+        // session and its directory and the upload then wrote the manifest back — an orphan
+        // <id>.session.json for a deleted session, the upload answered as a success.
+        // Forced on the decisive read: the upload's body blocks after its first byte until the
+        // delete has returned (bounded); a fix makes the delete wait for the upload instead, so
+        // the bound sets only the test's duration, never its verdict.
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch deleted = new CountDownLatch(1);
+        InputStream body = new InputStream()
+        {
+
+            private int sent;
+
+            @Override
+            public int read() throws IOException
+            {
+                if (sent == 1)
+                {
+                    reading.countDown();
+                    try
+                    {
+                        deleted.await(3, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return sent < 2 ? 'a' + sent++ : -1;
+            }
+
+
+            @Override
+            public int read(byte[] aBuf, int aOff, int aLen) throws IOException
+            {
+                if (aLen == 0)
+                {
+                    return 0;
+                }
+                int b = read(); // one byte per call: the block happens between the two bytes
+                if (b < 0)
+                {
+                    return -1;
+                }
+                aBuf[aOff] = (byte) b;
+                return 1;
+            }
+        };
+        AtomicReference<Throwable> uploadFailure = new AtomicReference<>();
+        Thread upload = new Thread(() ->
+        {
+            try
+            {
+                registry.addFile(session.id(), "DM.csv", body);
+            }
+            catch (IOException | RuntimeException e)
+            {
+                uploadFailure.set(e);
+            }
+        });
+        upload.start();
+        assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue();
+        Thread deleter = new Thread(() ->
+        {
+            registry.delete(session.id());
+            deleted.countDown();
+        });
+        deleter.start();
+        deleter.join(15_000);
+        upload.join(15_000);
+        assertThat(deleter.isAlive() || upload.isAlive()).isFalse();
+        assertThat(uploadFailure.get()).isNull();
+
+        assertThatThrownBy(() -> registry.get(session.id()))
+                .isInstanceOf(SessionNotFoundException.class);
+        assertThat(tmp.resolve(session.id() + ".session.json"))
+                .as("no manifest written back for the deleted session").doesNotExist();
+        assertThat(session.directory()).doesNotExist();
     }
 
 
