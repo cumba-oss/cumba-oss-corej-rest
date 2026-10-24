@@ -8,12 +8,17 @@ import java.net.URISyntaxException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import net.cumba.cdisc.define.DefineSupport;
 import net.cumba.cdisc.define.DefineXmlParser;
 import net.cumba.cdisc.define.ODM;
@@ -28,8 +33,10 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * The download is bounded by {@code corej.sessions.max-download-bytes} (streamed and aborted if
- * exceeded — the partial file is removed) and {@code corej.sessions.download-timeout}. The JDK
- * {@link HttpClient} honours the JVM's global proxy system properties
+ * exceeded — the partial file is removed) and {@code corej.sessions.download-timeout}, which bounds
+ * the WHOLE download: connect, response headers and body (RS17 — a body trickling in, or stalling,
+ * is aborted at the deadline and its partial file removed). The session is resolved before anything
+ * is requested (RS18). The JDK {@link HttpClient} honours the JVM's global proxy system properties
  * ({@code http.proxyHost}/{@code https.proxyHost}/…); there is no app-level proxy or auth
  * configuration. Private/loopback hosts are not specially blocked — this is an internal tool.
  * </p>
@@ -39,6 +46,12 @@ public class UrlFileFetcher
 {
 
     private static final Logger LOG = LoggerFactory.getLogger(UrlFileFetcher.class);
+
+    /**
+     * Closes a body still being read at its download's deadline; a close from another thread ends a
+     * blocked read of the JDK client's stream with an {@link IOException}.
+     */
+    private static final ScheduledThreadPoolExecutor DEADLINES = deadlines();
 
     private final SessionRegistry registry;
 
@@ -80,16 +93,21 @@ public class UrlFileFetcher
      *            the bare name to store under; when blank the name is derived from the URL path
      * @return the staged file entry (with size + SHA-256) together with the outcome of any
      *         Define-XML reference expansion
+     * @throws SessionNotFoundException
+     *             unknown session, before anything is requested
      * @throws InvalidUrlException
      *             on a malformed URL, a disallowed scheme, or a non-2xx response
      * @throws DownloadTooLargeException
      *             when the response exceeds the configured size cap
      * @throws IOException
-     *             on a transport or storage failure
+     *             on a transport or storage failure; {@link java.net.http.HttpTimeoutException}
+     *             when the download does not complete within
+     *             {@code corej.sessions.download-timeout}
      */
     public FetchResult fetch(String sessionId, String url, String filename) throws IOException
     {
         URI uri = parse(url);
+        registry.get(sessionId); // an unknown session costs no download (RS18)
         String name = filename != null && !filename.isBlank() ? filename : deriveFilename(uri);
         Session.FileEntry entry = download(sessionId, uri, name);
         if (isDefineXml(name))
@@ -105,6 +123,7 @@ public class UrlFileFetcher
      */
     private Session.FileEntry download(String sessionId, URI uri, String name) throws IOException
     {
+        long deadline = System.nanoTime() + timeout.toNanos();
         HttpRequest request = HttpRequest.newBuilder(uri).timeout(timeout).GET().build();
         HttpResponse<InputStream> response;
         try
@@ -123,11 +142,59 @@ public class UrlFileFetcher
                 throw new InvalidUrlException(
                         "Remote returned HTTP " + response.statusCode() + " for " + uri);
             }
+            AtomicBoolean expired = new AtomicBoolean();
+            ScheduledFuture<?> watchdog = DEADLINES.schedule(() ->
+            {
+                expired.set(true);
+                closeQuietly(body);
+            }, Math.max(0L, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
             try (InputStream capped = new LimitedInputStream(body, maxBytes))
             {
                 return registry.addFile(sessionId, name, capped);
             }
+            catch (IOException e)
+            {
+                if (expired.get())
+                {
+                    HttpTimeoutException late = new HttpTimeoutException("Download of " + uri
+                            + " did not complete within corej.sessions.download-timeout (" + timeout
+                            + ")");
+                    late.initCause(e);
+                    throw late;
+                }
+                throw e;
+            }
+            finally
+            {
+                watchdog.cancel(false);
+            }
         }
+    }
+
+
+    private static void closeQuietly(InputStream aBody)
+    {
+        try
+        {
+            aBody.close();
+        }
+        catch (IOException e)
+        {
+            LOG.debug("Closing a download at its deadline failed", e);
+        }
+    }
+
+
+    private static ScheduledThreadPoolExecutor deadlines()
+    {
+        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1, r ->
+        {
+            Thread t = new Thread(r, "corej-download-deadline");
+            t.setDaemon(true);
+            return t;
+        });
+        pool.setRemoveOnCancelPolicy(true);
+        return pool;
     }
 
 
@@ -174,9 +241,14 @@ public class UrlFileFetcher
             }
             catch (DuplicateFileException already)
             {
-                // Not a gap: the dataset IS in the session, it just did not arrive on this call.
-                LOG.debug("Define-referenced dataset {} already staged; skipping", target);
-                staged.add(name);
+                // RS19, ruled by precedent F-rest-02: a file of that name is in the session, but
+                // nothing says it is THIS reference (another URL, another study) — the name is
+                // reserved before the body is read and the entry carries no source URL. Reported,
+                // so the caller does not take a different file for the define's dataset.
+                LOG.debug("Define-referenced dataset {}: a file named {} is already staged", target,
+                        name);
+                skipped.add(new SkippedReference(target.toString(), "a file named " + name
+                        + " is already staged; not verified to be this reference"));
             }
             catch (IOException | RuntimeException e)
             {
@@ -194,11 +266,12 @@ public class UrlFileFetcher
      * @param entry
      *            the file that was staged for the requested URL
      * @param stagedReferences
-     *            bare names of the define-referenced datasets now present in the session (freshly
-     *            downloaded or already staged); empty when no expansion was performed
+     *            bare names of the define-referenced datasets this call downloaded into the
+     *            session; empty when no expansion was performed
      * @param skippedReferences
-     *            the define-referenced datasets that could NOT be staged. A non-empty list means
-     *            the session holds an incomplete dataset set.
+     *            the define-referenced datasets that could NOT be staged, or whose name an
+     *            unverified file already holds. A non-empty list means the session may not hold the
+     *            define's dataset set.
      */
     public record FetchResult(Session.FileEntry entry, List<String> stagedReferences,
             List<SkippedReference> skippedReferences)

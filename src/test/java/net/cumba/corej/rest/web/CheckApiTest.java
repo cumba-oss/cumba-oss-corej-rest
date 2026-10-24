@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItems;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -773,6 +774,41 @@ class CheckApiTest
             assertEquals(6, wb.getNumberOfSheets());
             assertEquals("Conformance Details", wb.getSheetName(0));
         }
+    }
+
+
+    @Test
+    void aRunWithoutAV2ReportAnswers409OnEveryViewRenderedFromIt() throws Exception
+    {
+        // RS20 / RS-Q5: a SUCCEEDED run persisted before v2 reports existed has its v1 report
+        // only; report-v2 and findings answered 500 ("Failed to read v2 report"), the workbook a
+        // Boot default 500 from an IllegalStateException — the javadoc promises 409
+        String xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        String runId = seedSucceeded(sampleReport(1)).id();
+        for (var request : List.of(get("/api/checks/{id}/report-v2", runId),
+                get("/api/checks/{id}/findings", runId),
+                get("/api/checks/{id}/report", runId).accept(xlsx)))
+        {
+            mvc.perform(request).andExpect(status().isConflict())
+                    .andExpect(
+                            content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.detail").value(containsString("no v2 report")));
+        }
+        mvc.perform(get("/api/checks/{id}/report", runId)).andExpect(status().isOk());
+    }
+
+
+    @Test
+    void anUnknownRuleOfAKnownRunNamesTheRuleNotAMissingRun() throws Exception
+    {
+        // RS13: the 404 detail read "No such check run: no definition for rule X in run Y"
+        String runId = seedFindings(1);
+        reportStore.persistRuleDefs(runId, "{}");
+        mvc.perform(get("/api/checks/{id}/rules/{coreId}/definition", runId, "CORE-NOPE"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.detail")
+                        .value("No definition for rule CORE-NOPE in check run " + runId))
+                .andExpect(jsonPath("$.detail").value(not(containsString("No such check run"))));
     }
 
 

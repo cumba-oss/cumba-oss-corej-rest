@@ -134,7 +134,10 @@ public class CorejProperties
          */
         private long maxDownloadBytes = 500L * 1024 * 1024;
 
-        /** Connect/read timeout for a URL ingest download. Default 60s. */
+        /**
+         * The deadline of a whole URL ingest download — connect, response headers and body; a
+         * download still running then is aborted and its partial file removed. Default 60s.
+         */
         private Duration downloadTimeout = Duration.ofSeconds(60);
 
         public @Nullable String getDir()

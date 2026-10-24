@@ -10,6 +10,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import net.cumba.corej.rest.config.CorejProperties;
+import net.cumba.corej.rest.run.CheckRun;
+import net.cumba.corej.rest.run.CheckRunRequest;
+import net.cumba.corej.rest.run.RunRecord;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
@@ -355,6 +358,31 @@ class ReportStoreTest
         assertThat(store.hasReport("run-1")).isTrue();
         store.delete("run-1");
         assertThat(store.hasReport("run-1")).isFalse();
+    }
+
+
+    @Test
+    void aFileThatCannotBeDeletedNeverLeavesTheRunRecordBehind(@TempDir Path dir) throws IOException
+    {
+        // RS3: six deletes in ONE try — the first IOException skipped the rest, run-<id>.json
+        // included, so a run deleted via DELETE /api/checks/{id} came back as a phantom on restart
+        ReportStore store = newStore(dir, 64, Duration.ofMinutes(30));
+        CheckRun run = new CheckRun("run-ph", "s1",
+                new CheckRunRequest(null, null, null, null, null, null, null, null, null));
+        store.persistRunRecord(RunRecord.of(run));
+        store.persistV2("run-ph", "{\"Report_Version\":\"2.0\",\"Findings\":[]}");
+        Files.writeString(dir.resolve("log-run-ph.json"), "{}");
+        // a non-empty directory where the v1 report goes: Files.deleteIfExists throws on it
+        Files.createDirectories(dir.resolve("report-run-ph.json").resolve("in-use"));
+
+        store.delete("run-ph"); // never throws (CheckController.delete's contract)
+
+        assertThat(dir.resolve("run-run-ph.json")).doesNotExist();
+        assertThat(dir.resolve("report-v2-run-ph.json")).as("later files still tried")
+                .doesNotExist();
+        assertThat(dir.resolve("log-run-ph.json")).doesNotExist();
+        assertThat(newStore(dir, 64, Duration.ofMinutes(30)).loadAllRunRecords().records())
+                .extracting(RunRecord::id).doesNotContain("run-ph");
     }
 
 

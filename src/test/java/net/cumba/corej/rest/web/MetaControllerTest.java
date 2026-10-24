@@ -1,6 +1,7 @@
 package net.cumba.corej.rest.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -21,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
@@ -142,6 +144,27 @@ class MetaControllerTest
         MetaController.RuleOptions ruleOptions = new MetaController().rules("cdisc-sdtmig-3-4");
 
         assertThat(ruleOptions.useCases()).containsExactly("INDH", "PROD");
+    }
+
+
+    @Test
+    void aPackageNameThatLeavesTheRulesDirectoryIsRefused() throws IOException
+    {
+        // RS21: the name was concatenated into rules-<name>.json unchecked; with a rules-x
+        // directory present, x/../../outside resolved to a file OUTSIDE the rules directory
+        Path rules = rulesDir.resolve("rules");
+        Files.createDirectories(rules.resolve("rules-x"));
+        Files.writeString(rulesDir.resolve("outside.json"), pack("CORE-OUTSIDE", null));
+        System.setProperty("corej.rules.dir", rules.toString());
+
+        for (String bad : List.of("x/../../outside", "../outside", "a\\b", "", ".hidden"))
+        {
+            assertThatThrownBy(() -> new MetaController().rules(bad)).as(bad)
+                    .isInstanceOf(ResponseStatusException.class)
+                    .satisfies(e -> assertThat(((ResponseStatusException) e).getStatusCode())
+                            .isEqualTo(HttpStatus.BAD_REQUEST));
+        }
+        assertThat(new MetaController().rules("cdisc-sdtmig-3-4").rules()).isEmpty();
     }
 
 

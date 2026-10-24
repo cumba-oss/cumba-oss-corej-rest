@@ -49,9 +49,11 @@ public class SessionRegistry
 
     private final ConcurrentMap<String, Session> sessions = new ConcurrentHashMap<>();
 
-    private Path baseDir;
+    // volatile as in ReportStore: written once at @PostConstruct, read by request threads (the
+    // per-session monitor of withSessionLocked made SpotBugs see the class as shared, rightly)
+    private volatile Path baseDir;
 
-    private boolean baseDirIsTemp;
+    private volatile boolean baseDirIsTemp;
 
     /**
      * Spring constructor; stores the collaborators and validates nothing. The staging base
@@ -293,7 +295,12 @@ public class SessionRegistry
     }
 
 
-    /** Snapshot of all live sessions. */
+    /**
+     * Every live session.
+     *
+     * @return a live view, not a copy: it reflects later creations and deletions and is safe to
+     *         iterate concurrently with them
+     */
     public Collection<Session> all()
     {
         return sessions.values();
@@ -339,6 +346,91 @@ public class SessionRegistry
         return entry;
     }
 
+    /**
+     * An action on a live session.
+     *
+     * @param <T>
+     *            what the action answers
+     * @param <X>
+     *            the checked exception it may throw
+     */
+    @FunctionalInterface
+    public interface SessionAction<T, X extends Exception>
+    {
+
+        /**
+         * Runs the action on the session while its lock is held.
+         *
+         * @param session
+         *            the live session
+         * @return the action's result
+         * @throws X
+         *             when the action fails
+         */
+        T apply(Session session) throws X;
+    }
+
+    /**
+     * Runs {@code action} on the live session under the session's lock (RS15). Starting a run and
+     * deleting the session or its files take this lock, so the in-flight check of a delete and its
+     * removal are never split by a run start: the start either completes first (the delete then
+     * sees the run in flight) or waits and finds the session gone.
+     *
+     * @throws SessionNotFoundException
+     *             unknown session, or one deleted while this call waited for the lock
+     */
+    public <T, X extends Exception> T withSessionLocked(String sessionId,
+            SessionAction<T, X> action)
+        throws X
+    {
+        Session session = get(sessionId);
+        synchronized (session.lifecycleLock())
+        {
+            if (sessions.get(sessionId) != session)
+            {
+                throw new SessionNotFoundException(sessionId);
+            }
+            return action.apply(session);
+        }
+    }
+
+    /**
+     * An action on a live session that answers nothing.
+     *
+     * @param <X>
+     *            the checked exception it may throw
+     */
+    @FunctionalInterface
+    public interface SessionTask<X extends Exception>
+    {
+
+        /**
+         * Runs the task on the session while its lock is held.
+         *
+         * @param session
+         *            the live session
+         * @throws X
+         *             when the task fails
+         */
+        void run(Session session) throws X;
+    }
+
+    /**
+     * {@link #withSessionLocked} for a task that answers nothing.
+     *
+     * @throws SessionNotFoundException
+     *             unknown session, or one deleted while this call waited for the lock
+     */
+    public <X extends Exception> void runWithSessionLocked(String sessionId, SessionTask<X> task)
+        throws X
+    {
+        withSessionLocked(sessionId, session ->
+        {
+            task.run(session);
+            return session;
+        });
+    }
+
 
     /**
      * Delete a session and its staging directory.
@@ -350,18 +442,20 @@ public class SessionRegistry
      */
     public void delete(String sessionId)
     {
-        Session session = get(sessionId);
-        ensureNoInFlightRuns(sessionId);
-        sessions.remove(sessionId);
-        deleteRecursively(session.directory());
-        try
+        runWithSessionLocked(sessionId, session ->
         {
-            Files.deleteIfExists(manifestFor(sessionId));
-        }
-        catch (IOException e)
-        {
-            LOG.warn("Failed to delete session manifest for {}", sessionId, e);
-        }
+            ensureNoInFlightRuns(sessionId);
+            sessions.remove(sessionId);
+            deleteRecursively(session.directory());
+            try
+            {
+                Files.deleteIfExists(manifestFor(sessionId));
+            }
+            catch (IOException e)
+            {
+                LOG.warn("Failed to delete session manifest for {}", sessionId, e);
+            }
+        });
     }
 
 
@@ -379,14 +473,16 @@ public class SessionRegistry
      */
     public void deleteFile(String sessionId, String filename) throws IOException
     {
-        Session session = get(sessionId);
-        ensureNoInFlightRuns(sessionId);
-        String bare = validateFilename(filename);
-        if (!session.removeFile(bare))
+        runWithSessionLocked(sessionId, session ->
         {
-            throw new SessionFileNotFoundException(sessionId, bare);
-        }
-        writeManifest(session);
+            ensureNoInFlightRuns(sessionId);
+            String bare = validateFilename(filename);
+            if (!session.removeFile(bare))
+            {
+                throw new SessionFileNotFoundException(sessionId, bare);
+            }
+            writeManifest(session);
+        });
     }
 
 
@@ -422,11 +518,24 @@ public class SessionRegistry
      */
     public int deleteAllFiles(String sessionId) throws IOException
     {
-        Session session = get(sessionId);
-        ensureNoInFlightRuns(sessionId);
-        int removed = session.clearFiles();
-        writeManifest(session);
-        return removed;
+        return withSessionLocked(sessionId, session ->
+        {
+            ensureNoInFlightRuns(sessionId);
+            int removed;
+            try
+            {
+                removed = session.clearFiles();
+            }
+            catch (IOException e)
+            {
+                // RS16: the files removed before the failure are gone from disk and memory —
+                // the manifest must say so too, or a restart revives them
+                writeManifest(session);
+                throw e;
+            }
+            writeManifest(session);
+            return removed;
+        });
     }
 
 

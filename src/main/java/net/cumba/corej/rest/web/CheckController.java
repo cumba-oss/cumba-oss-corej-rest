@@ -19,12 +19,12 @@ import net.cumba.corej.rest.report.RunArtifacts;
 import net.cumba.corej.rest.report.RunLog;
 import net.cumba.corej.rest.run.CheckRun;
 import net.cumba.corej.rest.run.CheckRunRequest;
+import net.cumba.corej.rest.run.RuleDefinitionNotFoundException;
 import net.cumba.corej.rest.run.RunConflictException;
 import net.cumba.corej.rest.run.RunExecutor;
 import net.cumba.corej.rest.run.RunRegistry;
 import net.cumba.corej.rest.run.RunStatus;
 import net.cumba.corej.rest.run.StudyValidationCheckRunner;
-import net.cumba.corej.rest.session.Session;
 import net.cumba.corej.rest.session.SessionRegistry;
 import net.cumba.corej.rest.web.dto.CheckStatusResponse;
 import net.cumba.corej.rest.web.dto.LiveLogResponse;
@@ -127,12 +127,18 @@ public class CheckController
     public ResponseEntity<StartCheckResponse> start(@PathVariable("id") String sessionId,
             @RequestBody CheckRunRequest request)
     {
-        Session session = sessions.get(sessionId);
-        // Validated against the store the run will read (M-REST-TIER), never the ambient one.
-        StudyValidationCheckRunner.validate(request, session,
-                StudyValidationCheckRunner.configuredRunStore(properties));
-        CheckRun run = new CheckRun(UUID.randomUUID().toString(), sessionId, request);
-        executor.submit(run);
+        // Under the session's lock (RS15): a delete of the same session either completes first
+        // (then this answers 404) or waits, and then sees this run in flight (409) — never a run
+        // registered against a session whose directory is being removed.
+        CheckRun run = sessions.withSessionLocked(sessionId, session ->
+        {
+            // Validated against the store the run will read (M-REST-TIER), never the ambient one.
+            StudyValidationCheckRunner.validate(request, session,
+                    StudyValidationCheckRunner.configuredRunStore(properties));
+            CheckRun queued = new CheckRun(UUID.randomUUID().toString(), sessionId, request);
+            executor.submit(queued);
+            return queued;
+        });
         return ResponseEntity.created(URI.create("/api/checks/" + run.id()))
                 .body(new StartCheckResponse(run.id()));
     }
@@ -293,8 +299,8 @@ public class CheckController
     {
             @ApiResponse(responseCode = "200", description = "A page of finding rows"),
             @ApiResponse(responseCode = "404", description = "Unknown run", content = @Content),
-            @ApiResponse(responseCode = "409", description = "Run did not succeed",
-                    content = @Content)
+            @ApiResponse(responseCode = "409",
+                    description = "Run did not succeed, or has no v2 report", content = @Content)
     })
     public FindingsPage findings(@PathVariable("id") String runId,
             @RequestParam(name = "file", required = false) @Nullable String file,
@@ -303,7 +309,7 @@ public class CheckController
             @RequestParam(name = "firstIndex", defaultValue = "0") int firstIndex,
             @RequestParam(name = "count", defaultValue = "" + DEFAULT_PAGE_SIZE) int count)
     {
-        return reports.findingsPage(requireSucceeded(runId).id(), file, domain, coreId, firstIndex,
+        return reports.findingsPage(requireV2(runId).id(), file, domain, coreId, firstIndex,
                 Math.min(count, MAX_PAGE_SIZE));
     }
 
@@ -437,7 +443,8 @@ public class CheckController
      * @throws net.cumba.corej.rest.run.RunNotFoundException
      *             unknown run (404)
      * @throws RunConflictException
-     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     *             the run has not {@code SUCCEEDED}, or its report or v2 report file is missing
+     *             (409)
      */
     @GetMapping(path = "/api/checks/{id}/report-v2", produces = MediaType.APPLICATION_JSON_VALUE)
     @Operation(summary = "Get a succeeded run's v2 combined-finding JSON report",
@@ -454,7 +461,7 @@ public class CheckController
     public ResponseEntity<String> reportV2(@PathVariable("id") String runId)
     {
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
-                .body(reports.rawReportV2(requireSucceeded(runId).id()));
+                .body(reports.rawReportV2(requireV2(runId).id()));
     }
 
     /** MIME type for an {@code .xlsx} workbook. */
@@ -471,7 +478,10 @@ public class CheckController
      * @throws net.cumba.corej.rest.run.RunNotFoundException
      *             unknown run (404)
      * @throws RunConflictException
-     *             the run has not {@code SUCCEEDED} or its report file is missing (409)
+     *             the run has not {@code SUCCEEDED}, or neither a stored workbook nor the v2 report
+     *             it is rendered from exists (409)
+     * @throws net.cumba.corej.rest.report.ReportWriterUnavailableException
+     *             no XLSX writer is installed in this deployment (500)
      */
     @GetMapping(path = "/api/checks/{id}/report", produces = XLSX_MEDIA_TYPE)
     @Operation(summary = "Download a succeeded run's report as an XLSX workbook",
@@ -488,6 +498,10 @@ public class CheckController
     public ResponseEntity<byte[]> reportXlsx(@PathVariable("id") String runId)
     {
         String id = requireSucceeded(runId).id();
+        if (!reports.hasXlsx(id))
+        {
+            requireV2(id);
+        }
         byte[] workbook = reports.xlsxReport(id);
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(XLSX_MEDIA_TYPE))
                 .header("Content-Disposition",
@@ -613,7 +627,9 @@ public class CheckController
      *            the rule's CORE id, or the expanded id of a generated rule
      * @return the definition JSON
      * @throws net.cumba.corej.rest.run.RunNotFoundException
-     *             unknown run, or no definition for the id (404)
+     *             unknown run (404)
+     * @throws RuleDefinitionNotFoundException
+     *             no definition for the id in the run (404)
      * @throws RunConflictException
      *             the run has not {@code SUCCEEDED} or its report file is missing (409)
      */
@@ -644,10 +660,26 @@ public class CheckController
         JsonNode def = reports.ruleDefinition(id, coreId);
         if (def == null)
         {
-            throw new net.cumba.corej.rest.run.RunNotFoundException(
-                    "no definition for rule " + coreId + " in run " + runId);
+            throw new RuleDefinitionNotFoundException(runId, coreId);
         }
         return ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(def);
+    }
+
+
+    /**
+     * Resolve a run whose v2 report is stored (404 unknown, 409 if not SUCCEEDED or without one — a
+     * run persisted before v2 reports existed; its v1 report stays served by {@code /report}).
+     */
+    private CheckRun requireV2(String runId)
+    {
+        CheckRun run = requireSucceeded(runId);
+        if (!reports.hasReportV2(run.id()))
+        {
+            throw new RunConflictException("run " + runId
+                    + " has no v2 report (persisted before v2 reports existed); its v1 report is "
+                    + "served by /report");
+        }
+        return run;
     }
 
 

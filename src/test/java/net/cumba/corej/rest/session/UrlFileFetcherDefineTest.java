@@ -70,7 +70,7 @@ class UrlFileFetcherDefineTest
         serve("/missing.xpt", 404, "nope");
         serve("/notdefine.xml", 200, "this is not xml");
         server.start();
-        base = "http://127.0.0.1:" + server.getAddress().getPort();
+        base = UrlFileFetcherTest.baseUrl(server.getAddress());
     }
 
 
@@ -134,8 +134,11 @@ class UrlFileFetcherDefineTest
 
 
     @Test
-    void fetchToleratesAlreadyStagedReference() throws IOException
+    void anAlreadyStagedFileOfTheSameNameIsReportedNotCountedAsTheReference() throws IOException
     {
+        // RS19 (ruled by precedent F-rest-02): a same-named file already in the session — from
+        // another URL, another study — was reported as the define's dataset by name alone, and the
+        // run then checked it as such. Its content is not verified, so it is a skipped reference.
         Session session = sessions.create();
         sessions.addFile(session.id(), "dm.xpt",
                 new java.io.ByteArrayInputStream("preexisting".getBytes(StandardCharsets.UTF_8)));
@@ -146,11 +149,11 @@ class UrlFileFetcherDefineTest
         assertThat(session.hasFile("dm.xpt")).isTrue();
         // ...and the remaining reference is still staged.
         assertThat(session.hasFile("ae.xpt")).isTrue();
-        // An already-staged reference is NOT a gap: the dataset is in the session, so it is
-        // reported as staged rather than skipped.
-        assertThat(result.stagedReferences()).containsExactly("dm.xpt", "ae.xpt");
+        assertThat(result.stagedReferences()).containsExactly("ae.xpt");
         assertThat(result.skippedReferences()).extracting(UrlFileFetcher.SkippedReference::url)
-                .containsExactly(base + "/missing.xpt");
+                .containsExactly(base + "/dm.xpt", base + "/missing.xpt");
+        assertThat(result.skippedReferences().get(0).reason()).contains("already staged")
+                .contains("not verified");
     }
 
 

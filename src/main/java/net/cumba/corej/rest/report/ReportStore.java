@@ -191,12 +191,14 @@ public class ReportStore
     /**
      * Renders the run's report as an XLSX workbook, structurally and content-identical to the CLI's
      * {@code --output-format xlsx} output. Built from the persisted v2 JSON document the
-     * {@code /report} endpoint serves, so the JSON and Excel views never diverge. The per-sheet row
-     * cap follows the {@code MAX_REPORT_ROWS} environment variable (default 10000).
+     * {@code /report-v2} endpoint serves, so the JSON and Excel views never diverge. The per-sheet
+     * row cap follows the {@code MAX_REPORT_ROWS} environment variable (default 10000).
      *
      * @param runId
      *            the run id
      * @return the workbook bytes
+     * @throws ReportWriterUnavailableException
+     *             when no XLSX writer is installed and no workbook is stored
      */
     public byte[] xlsxReport(String runId)
     {
@@ -278,8 +280,10 @@ public class ReportStore
         ReportFormat xlsx = REPORT_MANAGER.findReportFormat(FORMAT_XLSX);
         if (xlsx == null)
         {
-            throw new IllegalStateException("No XLSX report writer on the classpath — add "
-                    + "cumba-oss-corej-report-xlsx to serve /report.xlsx (run " + runId + ")");
+            throw new ReportWriterUnavailableException(
+                    "No XLSX report writer on the classpath — add "
+                            + "cumba-oss-corej-report-xlsx to serve /report.xlsx (run " + runId
+                            + ")");
         }
         try (ByteArrayOutputStream out = new ByteArrayOutputStream())
         {
@@ -555,23 +559,39 @@ public class ReportStore
     }
 
 
-    /** Drop a run's report and execution log from both the cache and the disk. */
+    /**
+     * Drop a run's artifacts from the caches and the disk. Never throws ({@code DELETE
+     * /api/checks/{id}} answers 204 for a run already gone from the index, and
+     * {@code RunRegistry.reload} must not abort on one stale file). The run record goes FIRST — it
+     * alone brings a run back after a restart — and every file is deleted on its own: a file that
+     * cannot be deleted (on Windows, one in use) is logged at WARN and the others still go; a
+     * record that cannot be deleted is logged at ERROR, the one way left for a deleted run to
+     * reappear.
+     */
     public void delete(String runId)
     {
         cache.remove(runId);
         findingsCache.remove(runId);
         try
         {
-            Files.deleteIfExists(fileFor(runId));
-            Files.deleteIfExists(fileForV2(runId));
-            Files.deleteIfExists(logFileFor(runId));
-            Files.deleteIfExists(xlsxFileFor(runId));
-            Files.deleteIfExists(ruleDefsFileFor(runId));
             Files.deleteIfExists(runRecordFileFor(runId));
         }
         catch (IOException e)
         {
-            LOG.warn("Failed to delete report/log file for run {}", runId, e);
+            LOG.error("Failed to delete the run record of deleted run {}; it reappears after a "
+                    + "restart", runId, e);
+        }
+        for (Path file : List.of(fileFor(runId), fileForV2(runId), logFileFor(runId),
+                xlsxFileFor(runId), ruleDefsFileFor(runId)))
+        {
+            try
+            {
+                Files.deleteIfExists(file);
+            }
+            catch (IOException e)
+            {
+                LOG.warn("Failed to delete {} of run {}", file.getFileName(), runId, e);
+            }
         }
     }
 

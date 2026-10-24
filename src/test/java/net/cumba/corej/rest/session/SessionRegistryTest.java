@@ -9,6 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Stream;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.ObjectProvider;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Unit tests for {@link SessionRegistry} (no Spring context). */
 class SessionRegistryTest
@@ -196,6 +199,75 @@ class SessionRegistryTest
         SessionRegistry second = newRegistry(withDir(tmp.toString()));
         assertThat(second.get(session.id()).files()).extracting(Session.FileEntry::filename)
                 .containsExactly("keep.csv");
+    }
+
+
+    /** Replaces a staged file by a non-empty directory: {@code Files.deleteIfExists} throws. */
+    private static void makeUndeletable(Path aFile) throws IOException
+    {
+        Files.delete(aFile);
+        Files.createDirectories(aFile.resolve("in-use"));
+    }
+
+
+    private static List<String> names(Session aSession)
+    {
+        return aSession.files().stream().map(Session.FileEntry::filename).sorted().toList();
+    }
+
+
+    /** The file names the session's manifest on disk lists (what a restart starts from). */
+    private static List<String> manifestNames(Path aBase, Session aSession) throws IOException
+    {
+        JsonNode manifest = JsonMapper.builder().build()
+                .readTree(Files.readString(aBase.resolve(aSession.id() + ".session.json")));
+        List<String> out = new ArrayList<>();
+        manifest.path("files").forEach(f -> out.add(f.path("filename").asString()));
+        return out.stream().sorted().toList();
+    }
+
+
+    @Test
+    void aFileThatCannotBeDeletedStaysListedInMemoryAndInTheManifest(@TempDir Path tmp)
+        throws IOException
+    {
+        // RS16: the entry left the map BEFORE the disk delete; when that threw, writeManifest was
+        // skipped — memory said gone, disk and manifest still listed it, and a restart revived it
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        registry.addFile(session.id(), "DM.csv", bytes("a"));
+        makeUndeletable(session.directory().resolve("DM.csv"));
+
+        assertThatThrownBy(() -> registry.deleteFile(session.id(), "DM.csv"))
+                .isInstanceOf(IOException.class);
+
+        assertThat(names(session)).as("still on disk, so still listed").containsExactly("DM.csv");
+        assertThat(manifestNames(tmp, session)).isEqualTo(names(session));
+    }
+
+
+    @Test
+    void deleteAllFilesThatFailsHalfWayLeavesMemoryAndManifestAgreeing(@TempDir Path tmp)
+        throws IOException
+    {
+        // RS16 sibling: clearFiles loops removeFile, so the first failure aborted deleteAllFiles
+        // with its writeManifest skipped
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        registry.addFile(session.id(), "AE.csv", bytes("a"));
+        registry.addFile(session.id(), "DM.csv", bytes("d"));
+        registry.addFile(session.id(), "LB.csv", bytes("l"));
+        makeUndeletable(session.directory().resolve("DM.csv"));
+
+        assertThatThrownBy(() -> registry.deleteAllFiles(session.id()))
+                .isInstanceOf(IOException.class);
+
+        assertThat(names(session)).contains("DM.csv");
+        assertThat(manifestNames(tmp, session)).isEqualTo(names(session));
+        for (Session.FileEntry f : session.files())
+        {
+            assertThat(f.path()).exists();
+        }
     }
 
 

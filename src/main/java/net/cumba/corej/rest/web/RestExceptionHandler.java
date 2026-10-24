@@ -1,8 +1,10 @@
 package net.cumba.corej.rest.web;
 
 import java.io.UncheckedIOException;
+import net.cumba.corej.rest.report.ReportWriterUnavailableException;
 import net.cumba.corej.rest.report.V2ReportFormatException;
 import net.cumba.corej.rest.run.BadRunRequestException;
+import net.cumba.corej.rest.run.RuleDefinitionNotFoundException;
 import net.cumba.corej.rest.run.RunConflictException;
 import net.cumba.corej.rest.run.RunNotFoundException;
 import net.cumba.corej.rest.session.DownloadTooLargeException;
@@ -13,6 +15,8 @@ import net.cumba.corej.rest.session.InvalidUrlException;
 import net.cumba.corej.rest.session.SessionBusyException;
 import net.cumba.corej.rest.session.SessionFileNotFoundException;
 import net.cumba.corej.rest.session.SessionNotFoundException;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -28,18 +32,20 @@ import org.springframework.web.server.ResponseStatusException;
 public class RestExceptionHandler
 {
 
+    private static final Logger LOG = LoggerFactory.getLogger(RestExceptionHandler.class);
+
     /**
-     * Answers an unknown session, session file or check run with HTTP 404.
+     * Answers an unknown session, session file, check run or rule definition with HTTP 404.
      *
      * @param ex
-     *            the {@link SessionNotFoundException}, {@link SessionFileNotFoundException} or
-     *            {@link RunNotFoundException}
+     *            the {@link SessionNotFoundException}, {@link SessionFileNotFoundException},
+     *            {@link RunNotFoundException} or {@link RuleDefinitionNotFoundException}
      * @return a 404 problem whose detail is the exception message
      */
     @ExceptionHandler(
     {
             SessionNotFoundException.class, SessionFileNotFoundException.class,
-            RunNotFoundException.class
+            RunNotFoundException.class, RuleDefinitionNotFoundException.class
     })
     public ProblemDetail handleNotFound(RuntimeException ex)
     {
@@ -127,8 +133,8 @@ public class RestExceptionHandler
      * HTTP 500 for a stored v2 report whose shape the findings projection does not recognise.
      *
      * @param ex
-     *            the shape mismatch; its message (with the offending JSON path) is not put in the
-     *            response
+     *            the shape mismatch; its message (with the offending JSON path) is logged at WARN,
+     *            not put in the response
      * @return a 500 problem with a fixed detail
      */
     @ExceptionHandler(V2ReportFormatException.class)
@@ -136,9 +142,26 @@ public class RestExceptionHandler
     {
         // The stored v2 report does not have the shape the findings projection reads. Answering
         // 500 rather than an empty page is the point: a lenient fallback would serve silently
-        // empty columns. The exception message (with the offending JSON path) reaches the log.
+        // empty columns. The exception message (with the offending JSON path) is the diagnosis,
+        // so it goes to the log (RS14: it used to go nowhere).
+        LOG.warn("Stored v2 report has an unrecognised shape: {}", ex.getMessage());
         return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
                 "Stored findings document has an unrecognised shape");
+    }
+
+
+    /**
+     * HTTP 500 for a report format whose writer this deployment does not install (RS20): a
+     * deployment fault, with the message naming the missing writer as the detail.
+     *
+     * @param ex
+     *            the missing writer
+     * @return a 500 problem whose detail is the exception message
+     */
+    @ExceptionHandler(ReportWriterUnavailableException.class)
+    public ProblemDetail handleReportWriterUnavailable(ReportWriterUnavailableException ex)
+    {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, ex.getMessage());
     }
 
 

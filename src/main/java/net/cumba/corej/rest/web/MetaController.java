@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.regex.Pattern;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.exec.ScopeMatcher;
 import net.cumba.corej.core.metadata.MetadataProductCatalogue;
@@ -78,6 +79,12 @@ public class MetaController
 
     /** The invariant rule-package filename suffix. */
     private static final String RULE_PACKAGE_SUFFIX = ".json";
+
+    /**
+     * A rule package short name ({@code cdisc-sdtmig-3-4}): no path separator, no leading dot, so
+     * {@code rules-<name>.json} names a file directly inside the rules directory (RS21).
+     */
+    private static final Pattern PACKAGE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]*");
 
     /** The catalogue's cache-key namespace prefix, stripped for the {@code -mp} spelling. */
     private static final String STANDARDS_PREFIX = "standards/";
@@ -161,6 +168,9 @@ public class MetaController
      *            effective rules directory
      * @return the options; both lists are empty when no such file exists or it cannot be read (the
      *         read failure is logged, the answer is still 200)
+     * @throws ResponseStatusException
+     *             400 for a name that is no package short name (a path separator, {@code ..}, a
+     *             leading dot) — it could name a file outside the rules directory
      */
     @GetMapping("/rules")
     @Operation(summary = "Rule ids (with descriptions) and use cases for one rule package",
@@ -170,10 +180,16 @@ public class MetaController
     public RuleOptions rules(@RequestParam("package") String packageName)
     {
         Path dir = Path.of(StudyValidationService.effectiveRulesDir());
+        Path pack = dir.resolve(RULE_PACKAGE_PREFIX + packageName + RULE_PACKAGE_SUFFIX);
+        if (!PACKAGE_NAME.matcher(packageName).matches() || packageName.contains("..")
+                || !dir.normalize().equals(pack.normalize().getParent()))
+        {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "not a rule package name: '" + packageName + "'");
+        }
         // Keep first-seen description per id; ids sorted for a stable dropdown order.
         Map<String, String> descriptionsById = new TreeMap<>();
         Set<String> useCases = new TreeSet<>();
-        Path pack = dir.resolve(RULE_PACKAGE_PREFIX + packageName + RULE_PACKAGE_SUFFIX);
         if (Files.isRegularFile(pack))
         {
             collect(pack, descriptionsById, useCases);
@@ -360,8 +376,8 @@ public class MetaController
     }
 
 
-    /** Rule options (id + description) and use cases for a standard + version. */
-    @Schema(description = "Rules and use cases for a standard + version")
+    /** Rule options (id + description) and use cases for one rule package. */
+    @Schema(description = "Rules and use cases for one rule package")
     public record RuleOptions(@Schema(
             description = "CORE rules in the matching pack (id + description)") List<RuleOption> rules,
             @Schema(description = "Use_Case tokens defined by the pack") List<String> useCases)

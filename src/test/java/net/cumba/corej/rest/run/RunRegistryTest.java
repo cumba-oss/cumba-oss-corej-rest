@@ -149,6 +149,30 @@ class RunRegistryTest
 
 
     @Test
+    void reloadDropsAStaleRunEvenWhenOneOfItsFilesCannotBeDeleted(@TempDir Path dir)
+        throws IOException
+    {
+        // RS3, review H2: reload deletes a SUCCEEDED run whose v1 report is missing; an
+        // undeletable sibling must neither abort the bean's init nor keep the record on disk
+        ReportStore store = store(dir);
+        RunRegistry first = registry(store);
+        CheckRun r = run("r1", "s1");
+        first.register(r);
+        r.markSucceeded(null);
+        first.persist(r);
+        Files.createDirectories(dir.resolve("log-r1.json").resolve("in-use"));
+
+        RunRegistry second = registry(store);
+        second.reload();
+        assertThatThrownBy(() -> second.get("r1")).isInstanceOf(RunNotFoundException.class);
+        assertThat(dir.resolve("run-r1.json")).as("the stale record went with it").doesNotExist();
+        RunRegistry third = registry(store(dir));
+        third.reload();
+        assertThat(third.all()).isEmpty();
+    }
+
+
+    @Test
     void reloadSkippedWhenRehydrateDisabled(@TempDir Path dir)
     {
         ReportStore store = store(dir);

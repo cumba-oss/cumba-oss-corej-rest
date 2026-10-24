@@ -35,6 +35,12 @@ public final class Session
 
     private final ConcurrentMap<String, FileEntry> files = new ConcurrentHashMap<>();
 
+    /**
+     * The monitor {@link SessionRegistry#withSessionLocked} holds: a run start and the deletion of
+     * the session or of its files never interleave (RS15).
+     */
+    private final Object lifecycle = new Object();
+
     Session(String id, Path directory, @Nullable String name)
     {
         this(id, directory, name, Instant.now());
@@ -173,21 +179,24 @@ public final class Session
 
 
     /**
-     * Remove the file with this (bare) name from the session and delete it from disk.
+     * Delete the file with this (bare) name from disk, then remove it from the session — in that
+     * order (RS16): a delete that fails leaves the entry listed, as it still is on disk and in the
+     * manifest.
      *
      * @return {@code true} if the file was present and removed; {@code false} if no such file
      *         existed.
      * @throws IOException
-     *             if deleting the file from disk fails
+     *             if deleting the file from disk fails; the entry then stays
      */
     boolean removeFile(String filename) throws IOException
     {
-        FileEntry removed = files.remove(filename);
-        if (removed == null)
+        FileEntry entry = files.get(filename);
+        if (entry == null)
         {
             return false;
         }
-        Files.deleteIfExists(removed.path());
+        Files.deleteIfExists(entry.path());
+        files.remove(filename, entry);
         return true;
     }
 
@@ -197,7 +206,8 @@ public final class Session
      *
      * @return the number of files removed.
      * @throws IOException
-     *             if deleting any file from disk fails
+     *             if deleting any file from disk fails; the files removed before it stay removed,
+     *             that one and the rest stay listed
      */
     int clearFiles() throws IOException
     {
@@ -210,6 +220,12 @@ public final class Session
             }
         }
         return count;
+    }
+
+
+    Object lifecycleLock()
+    {
+        return lifecycle;
     }
 
 
