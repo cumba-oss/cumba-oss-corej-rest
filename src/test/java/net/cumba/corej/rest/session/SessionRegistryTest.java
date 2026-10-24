@@ -275,6 +275,7 @@ class SessionRegistryTest
 
 
     @Test
+    @SuppressWarnings("PMD.CloseResource") // Session.addFile closes the body it reads
     void anUploadRacingADeleteNeverLeavesTheDeletedSessionBehind(@TempDir Path tmp) throws Exception
     {
         // F4 follow-up (RS15's sibling): addFile streamed into the session and rewrote its
