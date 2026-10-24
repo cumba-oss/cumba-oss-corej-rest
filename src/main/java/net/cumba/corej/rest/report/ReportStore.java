@@ -281,9 +281,8 @@ public class ReportStore
         if (xlsx == null)
         {
             throw new ReportWriterUnavailableException(
-                    "No XLSX report writer on the classpath — add "
-                            + "cumba-oss-corej-report-xlsx to serve /report.xlsx (run " + runId
-                            + ")");
+                    "No XLSX report writer on the classpath — add cumba-oss-corej-report-xlsx"
+                            + " to serve /report.xlsx (run " + runId + ")");
         }
         try (ByteArrayOutputStream out = new ByteArrayOutputStream())
         {
