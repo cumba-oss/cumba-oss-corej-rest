@@ -167,7 +167,8 @@ class RuleDefsAssemblerTest
         // check as it was AUTHORED rather than as the round-trip through that tree re-rendered it.
         // This expectation used to be `ds_not_exists("ADSL")` — the lowering silently normalised a
         // bare reference into a quoted name literal on the way through the leaf's single
-        // name/value pair.
+        // name/value pair. (The fixture spells `not ds_exists(ADSL)` since
+        // PLAN-language-retirements retired the negated twin ds_not_exists — a load error now.)
         //
         // ⚠ Measured before it was changed, because this assembler is what the REST rule-definition
         // document shows a user: every rule of all 58 shipped packages was rendered under the old
@@ -178,12 +179,12 @@ class RuleDefsAssemblerTest
         // corpus writes a plain name quoted (1 732 sites) and only a dotted reference bare (16).
         Rule r = loadRule("""
                 {"Core":{"Id":"CG0002","Status":"Draft","Version":"1"},
-                 "Check":{"expression":"ds_not_exists(ADSL)"}}""");
+                 "Check":{"expression":"not ds_exists(ADSL)"}}""");
         String json = RuleDefsAssembler.assemble(result(List.of(r), Map.of()));
         JsonNode check = MAPPER.readTree(json).get("CG0002").get("source").get("Check");
 
         assertThat(check.has("all")).isFalse();
-        assertThat(check.get("expression").asString()).isEqualTo("ds_not_exists(ADSL)");
+        assertThat(check.get("expression").asString()).isEqualTo("not ds_exists(ADSL)");
     }
 
 
@@ -239,7 +240,7 @@ class RuleDefsAssemblerTest
         Rule r = loadRule("""
                 {"Core":{"Id":"CG0005","Status":"Draft","Version":"1"},
                  "Bindings":[{"name":"$VAR","expression":"variable_count(--LNKGRP)"}],
-                 "Check":{"expression":"ds_not_exists(ADSL)"}}""");
+                 "Check":{"expression":"not ds_exists(ADSL)"}}""");
         String json = RuleDefsAssembler.assemble(result(List.of(r), Map.of()));
         JsonNode op = MAPPER.readTree(json).get("CG0005").get("source").get("Bindings").get(0);
 
@@ -255,7 +256,7 @@ class RuleDefsAssemblerTest
         Rule gen = loadRule("""
                 {"Core":{"Id":"CG0006-AGE","Status":"Draft","Version":"1"},
                  "Bindings":[{"name":"$VAR","expression":"variable_count(--LNKGRP)"}],
-                 "Check":{"expression":"ds_not_exists(ADSL)"}}""");
+                 "Check":{"expression":"not ds_exists(ADSL)"}}""");
         String json = RuleDefsAssembler.assemble(result(List.of(), Map.of("CG0006-AGE", gen)));
         JsonNode op = MAPPER.readTree(json).get("CG0006-AGE").get("expanded").get("Bindings")
                 .get(0);
