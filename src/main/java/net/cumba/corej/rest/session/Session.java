@@ -1,15 +1,11 @@
 package net.cumba.corej.rest.session;
 
 import java.io.IOException;
-import java.io.InputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.DigestInputStream;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -18,8 +14,9 @@ import org.jspecify.annotations.Nullable;
 
 /**
  * One upload session: an id, a private staging directory, and the set of files uploaded into it.
- * Files are keyed by their (bare) name; a name may be added at most once. Thread-safe — uploads
- * across concurrent requests are serialised per filename via {@link ConcurrentMap#putIfAbsent}.
+ * Files are keyed by their (bare) name; a name may be added at most once. Thread-safe: the file set
+ * changes only under the session's lock ({@link SessionRegistry#withSessionLocked}), and the
+ * concurrent map lets the lock-free readers ({@link #files()}, {@link #hasFile}) see it whole.
  */
 public final class Session
 {
@@ -36,8 +33,9 @@ public final class Session
     private final ConcurrentMap<String, FileEntry> files = new ConcurrentHashMap<>();
 
     /**
-     * The monitor {@link SessionRegistry#withSessionLocked} holds: a run start and the deletion of
-     * the session or of its files never interleave (RS15).
+     * The monitor {@link SessionRegistry#withSessionLocked} holds: a run start, a rename, an
+     * upload's move into the session and the deletion of the session or of its files never
+     * interleave (RS15). It is never held while content streams (RB8 1), so a hold is short.
      */
     private final Object lifecycle = new Object();
 
@@ -114,60 +112,37 @@ public final class Session
 
 
     /**
-     * Stream {@code content} into the session under {@code filename}, which must already be a
-     * validated bare name. Reserves the name first so two concurrent uploads of the same name can
-     * never both win.
+     * Move a fully written, hashed upload into the session under {@code filename}, which must
+     * already be a validated bare name. Called under the session's lock
+     * ({@link SessionRegistry#withSessionLocked}), as every other change of the file set is, so the
+     * presence check and the entry cannot be split by a concurrent upload or delete. The entry is
+     * listed only once the file is in place.
      *
      * @throws DuplicateFileException
-     *             if the name is already present
+     *             if the name is already present; {@code staged} is left where it is
      * @throws IOException
-     *             if writing the file fails
+     *             if the move fails; nothing is listed
      */
-    FileEntry addFile(String filename, InputStream content) throws IOException
+    FileEntry commitFile(String filename, Path staged, long size, Instant uploadedAt, String sha256)
+        throws IOException
     {
-        Path target = directory.resolve(filename);
-        FileEntry placeholder = new FileEntry(filename, target, -1L, Instant.now(), null);
-        if (files.putIfAbsent(filename, placeholder) != null)
+        if (files.containsKey(filename))
         {
             throw new DuplicateFileException(id, filename);
         }
+        Path target = directory.resolve(filename);
         try
         {
-            // Compute the SHA-256 once, as the bytes stream to disk, and cache it on the entry —
-            // so the per-run execution log can report it without re-reading the (possibly large)
-            // file on every run.
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            long size;
-            try (DigestInputStream digesting = new DigestInputStream(content, digest))
-            {
-                size = Files.copy(digesting, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-            String sha256 = HexFormat.of().formatHex(digest.digest());
-            FileEntry stored = new FileEntry(filename, target, size, placeholder.uploadedAt(),
-                    sha256);
-            files.put(filename, stored);
-            return stored;
+            Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
         }
-        catch (NoSuchAlgorithmException e)
+        catch (AtomicMoveNotSupportedException e)
         {
-            files.remove(filename, placeholder);
-            throw new IOException("SHA-256 algorithm not available", e);
+            Files.move(staged, target, StandardCopyOption.REPLACE_EXISTING);
         }
-        catch (IOException | RuntimeException e)
-        {
-            files.remove(filename, placeholder);
-            // Remove any partially-written file so a mid-copy failure (e.g. a URL
-            // download aborted at the size cap) does not leave an orphan on disk.
-            try
-            {
-                Files.deleteIfExists(target);
-            }
-            catch (IOException cleanup)
-            {
-                e.addSuppressed(cleanup);
-            }
-            throw e;
-        }
+        FileEntry stored = new FileEntry(filename, target, size, uploadedAt, sha256);
+        files.put(filename, stored);
+        return stored;
     }
 
 

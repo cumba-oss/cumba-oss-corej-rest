@@ -275,20 +275,25 @@ class SessionRegistryTest
 
 
     @Test
-    @SuppressWarnings("PMD.CloseResource") // Session.addFile closes the body it reads
-    void anUploadRacingADeleteNeverLeavesTheDeletedSessionBehind(@TempDir Path tmp) throws Exception
+    @SuppressWarnings("PMD.CloseResource") // addFile reads the body to its end; nothing to close
+    void aDeleteDuringAnUploadNeitherWaitsForItNorLeavesTheSessionBehind(@TempDir Path tmp)
+        throws Exception
     {
         // F4 follow-up (RS15's sibling): addFile streamed into the session and rewrote its
         // manifest with no lock against delete, so a delete landing mid-upload removed the
         // session and its directory and the upload then wrote the manifest back — an orphan
-        // <id>.session.json for a deleted session, the upload answered as a success.
-        // Forced on the decisive read: the upload's body blocks after its first byte until the
-        // delete has returned (bounded); a fix makes the delete wait for the upload instead, so
-        // the bound sets only the test's duration, never its verdict.
+        // <id>.session.json for a deleted session, the upload answered as a success. The first
+        // fix held the session lock while the content streamed, so the delete (and a rename, a
+        // file delete, a run start) waited for the whole body — for a URL download up to
+        // download-max-duration (RB8 1). The content now streams to a staging file outside the
+        // lock and only the move into the session takes it: the delete returns while the body is
+        // still blocked, and the upload then finds the session gone.
+        // Forced on the decisive read: the body blocks after its first byte until the test
+        // releases it, which it does only after the delete has had its bounded chance to return.
         SessionRegistry registry = newRegistry(withDir(tmp.toString()));
         Session session = registry.create();
         CountDownLatch reading = new CountDownLatch(1);
-        CountDownLatch deleted = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
         InputStream body = new InputStream()
         {
 
@@ -302,7 +307,7 @@ class SessionRegistryTest
                     reading.countDown();
                     try
                     {
-                        deleted.await(3, TimeUnit.SECONDS);
+                        release.await(10, TimeUnit.SECONDS);
                     }
                     catch (InterruptedException e)
                     {
@@ -342,23 +347,90 @@ class SessionRegistryTest
             }
         });
         upload.start();
-        assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue();
-        Thread deleter = new Thread(() ->
+        Thread deleter = new Thread(() -> registry.delete(session.id()));
+        try
         {
-            registry.delete(session.id());
-            deleted.countDown();
-        });
-        deleter.start();
-        deleter.join(15_000);
-        upload.join(15_000);
+            assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue();
+            deleter.start();
+            deleter.join(3_000);
+            assertThat(deleter.isAlive()).as("the delete does not wait for the upload's body")
+                    .isFalse();
+        }
+        finally
+        {
+            release.countDown();
+            upload.join(15_000);
+            deleter.join(15_000);
+        }
         assertThat(deleter.isAlive() || upload.isAlive()).isFalse();
-        assertThat(uploadFailure.get()).isNull();
+        assertThat(uploadFailure.get()).as("the upload learns its session is gone")
+                .isInstanceOf(SessionNotFoundException.class);
 
         assertThatThrownBy(() -> registry.get(session.id()))
                 .isInstanceOf(SessionNotFoundException.class);
         assertThat(tmp.resolve(session.id() + ".session.json"))
                 .as("no manifest written back for the deleted session").doesNotExist();
         assertThat(session.directory()).doesNotExist();
+        try (Stream<Path> left = Files.list(tmp))
+        {
+            assertThat(left).as("the upload's staging file is removed").isEmpty();
+        }
+    }
+
+
+    @Test
+    void anUploadThatFailsMidStreamLeavesNoStagingFileAndNoEntry(@TempDir Path tmp)
+        throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        InputStream failing = new InputStream()
+        {
+
+            private int sent;
+
+            @Override
+            public int read() throws IOException
+            {
+                if (sent++ > 3)
+                {
+                    throw new IOException("connection reset");
+                }
+                return 'x';
+            }
+
+
+            @Override
+            public int read(byte[] aBuf, int aOff, int aLen) throws IOException
+            {
+                if (aLen == 0)
+                {
+                    return 0;
+                }
+                aBuf[aOff] = (byte) read();
+                return 1;
+            }
+        };
+        assertThatThrownBy(() -> registry.addFile(session.id(), "DM.csv", failing))
+                .isInstanceOf(IOException.class).hasMessage("connection reset");
+        assertThat(session.hasFile("DM.csv")).isFalse();
+        try (Stream<Path> left = Files.list(tmp))
+        {
+            assertThat(left.map(p -> p.getFileName().toString()))
+                    .containsExactlyInAnyOrder(session.id(), session.id() + ".session.json");
+        }
+        assertThat(session.directory()).isEmptyDirectory();
+    }
+
+
+    @Test
+    void aStagingFileACrashLeftBehindIsRemovedAtStartup(@TempDir Path tmp) throws IOException
+    {
+        Path leftover = Files.writeString(tmp.resolve(".incoming-123.part"), "partial");
+        Path unrelated = Files.writeString(tmp.resolve("notes.txt"), "kept");
+        newRegistry(withDir(tmp.toString()));
+        assertThat(leftover).doesNotExist();
+        assertThat(unrelated).exists();
     }
 
 

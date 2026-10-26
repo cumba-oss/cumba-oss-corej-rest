@@ -10,10 +10,14 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
@@ -40,6 +44,15 @@ public class SessionRegistry
 
     /** Maximum length of a session display name. */
     static final int MAX_NAME_LENGTH = 200;
+
+    /**
+     * Prefix of an upload's staging file in the base directory (RB8 1). Never a manifest, so the
+     * reload ignores it; one a crash left behind is removed at start-up.
+     */
+    static final String STAGING_PREFIX = ".incoming-";
+
+    /** Suffix of an upload's staging file. */
+    static final String STAGING_SUFFIX = ".part";
 
     private final CorejProperties properties;
 
@@ -88,6 +101,7 @@ public class SessionRegistry
             baseDirIsTemp = true;
         }
         LOG.info("Session staging base directory: {}", baseDir);
+        removeLeftoverStagingFiles();
         // A temp base dir is always freshly created, so there is nothing to rehydrate.
         if (!baseDirIsTemp && properties.getPersistence().isRehydrateOnStartup())
         {
@@ -113,6 +127,41 @@ public class SessionRegistry
         {
             LOG.info("Rehydrated {} session(s) from {}", sessions.size(), baseDir);
         }
+    }
+
+
+    /**
+     * Removes the staging files of uploads a crash interrupted: the service owns its sessions
+     * directory (the reload takes every manifest in it), so no other process is writing one.
+     */
+    private void removeLeftoverStagingFiles()
+    {
+        try (var entries = Files.list(baseDir))
+        {
+            entries.filter(SessionRegistry::isStagingFile).forEach(p ->
+            {
+                try
+                {
+                    Files.deleteIfExists(p);
+                }
+                catch (IOException e)
+                {
+                    LOG.warn("Failed to remove the interrupted upload {}", p, e);
+                }
+            });
+        }
+        catch (IOException e)
+        {
+            LOG.warn("Failed to scan {} for interrupted uploads", baseDir, e);
+        }
+    }
+
+
+    private static boolean isStagingFile(Path path)
+    {
+        Path name = path.getFileName();
+        return name != null && name.toString().startsWith(STAGING_PREFIX)
+                && name.toString().endsWith(STAGING_SUFFIX);
     }
 
 
@@ -328,16 +377,20 @@ public class SessionRegistry
 
 
     /**
-     * Add an uploaded file to a session under a bare {@code filename}. Runs under the session's
-     * lock (see {@link #withSessionLocked}): a delete of the session waits for the upload to finish
-     * and then removes the file with it, instead of removing the session mid-upload and having the
-     * upload write its manifest back (an orphan for a deleted session, answered as a success). The
-     * lock is held while the content streams; that blocks only the same session's delete, file
-     * deletion, rename and run start, and a URL download under it is bounded by
-     * {@code corej.sessions.download-timeout}.
+     * Add an uploaded file to a session under a bare {@code filename}. The content streams, with no
+     * lock held, into a staging file in the base directory (its SHA-256 computed on the way); only
+     * the move into the session and the manifest refresh run under the session's lock (see
+     * {@link #withSessionLocked}). So a slow upload or URL download never holds up the session's
+     * delete, file deletion, rename or run start, nor a second upload into it (RB8 1: a second URL
+     * fetch, its stall watchdog armed, used to wait out the first one's whole body and fail as
+     * "stalled"). A delete that lands mid-upload removes the session at once; the upload then finds
+     * it gone under the lock, removes its staging file and fails with
+     * {@link SessionNotFoundException} — it never writes the manifest of a deleted session back. A
+     * name already staged is refused before the content is read, and again under the lock, so of
+     * two concurrent uploads of one name exactly one wins.
      *
      * @throws SessionNotFoundException
-     *             unknown session
+     *             unknown session, or one deleted while the content streamed
      * @throws InvalidFilenameException
      *             blank name or one carrying a path component
      * @throws DuplicateFileException
@@ -346,15 +399,88 @@ public class SessionRegistry
     public Session.FileEntry addFile(String sessionId, String filename, InputStream content)
         throws IOException
     {
-        return withSessionLocked(sessionId, session ->
+        Session target = get(sessionId);
+        String bare = validateFilename(filename);
+        if (target.hasFile(bare))
         {
-            String bare = validateFilename(filename);
-            Session.FileEntry entry = session.addFile(bare, content);
-            // Refresh the manifest only after the file is fully written, so a
-            // DuplicateFileException or a failed copy never rewrites it.
-            writeManifest(session);
-            return entry;
-        });
+            throw new DuplicateFileException(sessionId, bare);
+        }
+        Instant uploadedAt = Instant.now();
+        Staged staged = stage(content);
+        try
+        {
+            return withSessionLocked(sessionId, session ->
+            {
+                Session.FileEntry entry = session.commitFile(bare, staged.path(), staged.size(),
+                        uploadedAt, staged.sha256());
+                // Refresh the manifest only after the file is in place, so a
+                // DuplicateFileException or a failed move never rewrites it.
+                writeManifest(session);
+                return entry;
+            });
+        }
+        finally
+        {
+            // gone after a successful move; otherwise the staged copy is the only trace left
+            deleteStagingFile(staged.path());
+        }
+    }
+
+
+    private static void deleteStagingFile(Path aFile)
+    {
+        try
+        {
+            Files.deleteIfExists(aFile);
+        }
+        catch (IOException e)
+        {
+            LOG.warn("Failed to remove the staging file {}", aFile, e);
+        }
+    }
+
+    /** An upload's content written to its staging file, with its size and SHA-256. */
+    private record Staged(Path path, long size, String sha256)
+    {
+    }
+
+    /**
+     * Streams {@code content} into a fresh staging file in the base directory, hashing it on the
+     * way; the partial file is removed when the copy fails (a size cap, a stall, a reset).
+     */
+    private Staged stage(InputStream content) throws IOException
+    {
+        MessageDigest digest;
+        try
+        {
+            digest = MessageDigest.getInstance("SHA-256");
+        }
+        catch (NoSuchAlgorithmException e)
+        {
+            throw new IOException("SHA-256 algorithm not available", e);
+        }
+        Path file = Files.createTempFile(baseDir, STAGING_PREFIX, STAGING_SUFFIX);
+        try
+        {
+            long size;
+            try (DigestInputStream digesting = new DigestInputStream(content, digest))
+            {
+                size = Files.copy(digesting, file, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return new Staged(file, size, HexFormat.of().formatHex(digest.digest()));
+        }
+        catch (IOException | RuntimeException e)
+        {
+            try
+            {
+                Files.deleteIfExists(file);
+            }
+            catch (IOException cleanup)
+            {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
     }
 
     /**

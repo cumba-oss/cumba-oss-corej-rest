@@ -40,10 +40,12 @@ import org.springframework.stereotype.Component;
  * by {@code corej.sessions.download-max-duration}, the longest the whole body may take however
  * steadily it arrives (RS17; owner 2026-10-24: a slow but steady download must not fail at the
  * stall bound). Either failure is an {@link HttpTimeoutException} naming its property, and the
- * partial file is removed. The session is resolved before anything is requested (RS18). The JDK
- * {@link HttpClient} honours the JVM's global proxy system properties
- * ({@code http.proxyHost}/{@code https.proxyHost}/…); there is no app-level proxy or auth
- * configuration. Private/loopback hosts are not specially blocked — this is an internal tool.
+ * partial file is removed. The body streams with no session lock held, so neither bound counts a
+ * wait for another upload into the same session (RB8 1; see {@link SessionRegistry#addFile}). The
+ * session is resolved before anything is requested (RS18). The JDK {@link HttpClient} honours the
+ * JVM's global proxy system properties ({@code http.proxyHost}/{@code https.proxyHost}/…); there is
+ * no app-level proxy or auth configuration. Private/loopback hosts are not specially blocked — this
+ * is an internal tool.
  * </p>
  */
 @Component
@@ -138,8 +140,9 @@ public final class UrlFileFetcher
      *             when the response exceeds the configured size cap
      * @throws IOException
      *             on a transport or storage failure; {@link java.net.http.HttpTimeoutException}
-     *             when the download does not complete within
-     *             {@code corej.sessions.download-timeout}
+     *             when the connect or the response headers take longer than
+     *             {@code corej.sessions.download-timeout}, the body goes that long without a byte,
+     *             or the whole body takes longer than {@code corej.sessions.download-max-duration}
      */
     public FetchResult fetch(String sessionId, String url, String filename) throws IOException
     {
@@ -157,6 +160,10 @@ public final class UrlFileFetcher
 
     /**
      * Download {@code uri} into the session under {@code name} (status check + size cap + stage).
+     * {@link HttpRequest#timeout} bounds the wait for the response headers only: with
+     * {@code BodyHandlers.ofInputStream()} the response is complete once its headers are in, and
+     * the body that streams after them is the watchdog's (pinned by
+     * {@code UrlFileFetcherTest.aSlowButSteadyDownloadLongerThanTheTimeoutSucceeds}, RB8 9).
      */
     private Session.FileEntry download(String sessionId, URI uri, String name) throws IOException
     {
@@ -368,8 +375,9 @@ public final class UrlFileFetcher
             {
                 // RS19, ruled by precedent F-rest-02: a file of that name is in the session, but
                 // nothing says it is THIS reference (another URL, another study) — the name is
-                // reserved before the body is read and the entry carries no source URL. Reported,
-                // so the caller does not take a different file for the define's dataset.
+                // checked before the body is read and again when it is moved in, and the entry
+                // carries no source URL. Reported, so the caller does not take a different file
+                // for the define's dataset.
                 LOG.debug("Define-referenced dataset {}: a file named {} is already staged", target,
                         name);
                 skipped.add(new SkippedReference(target.toString(), "a file named " + name

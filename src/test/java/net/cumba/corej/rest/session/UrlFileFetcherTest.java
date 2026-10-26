@@ -61,6 +61,9 @@ class UrlFileFetcherTest
 
     private final AtomicInteger counted = new AtomicInteger();
 
+    /** Counted down once {@code /slow.csv} has sent its first byte. */
+    private final CountDownLatch slowStreaming = new CountDownLatch(1);
+
     /** Holds the stalled handler until the test ends (released in {@link #stopServer}). */
     private final CountDownLatch release = new CountDownLatch(1);
 
@@ -139,28 +142,42 @@ class UrlFileFetcherTest
                 // the client gave up — the point of the test
             }
         });
-        server.createContext("/steady.csv", exchange ->
-        {
-            // a byte every 50 ms for ~600 ms: slow, but it never stalls
-            exchange.sendResponseHeaders(200, 0);
-            try (OutputStream os = exchange.getResponseBody())
-            {
-                for (int i = 0; i < 12; i++)
-                {
-                    os.write('s');
-                    os.flush();
-                    Thread.sleep(50);
-                }
-            }
-            catch (IOException | InterruptedException expected)
-            {
-                // the client gave up
-            }
-        });
+        server.createContext("/steady.csv", exchange -> steady(exchange, null));
+        server.createContext("/slow.csv", exchange -> steady(exchange, slowStreaming));
         handlers = Executors.newCachedThreadPool();
         server.setExecutor(handlers);
         server.start();
         base = baseUrl(server.getAddress());
+    }
+
+
+    /**
+     * A byte every 100 ms for ~1.2 s: slow, but it never stalls — five gaps per 500 ms stall
+     * window, so a loaded machine does not turn it into a stall (RB8 10: 50 ms writes against a 200
+     * ms bound). Counts {@code aStreaming} down after the first byte when given.
+     */
+    private static void steady(com.sun.net.httpserver.HttpExchange aExchange,
+            @org.jspecify.annotations.Nullable CountDownLatch aStreaming)
+        throws IOException
+    {
+        aExchange.sendResponseHeaders(200, 0);
+        try (OutputStream os = aExchange.getResponseBody())
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                os.write('s');
+                os.flush();
+                if (i == 0 && aStreaming != null)
+                {
+                    aStreaming.countDown();
+                }
+                Thread.sleep(100);
+            }
+        }
+        catch (IOException | InterruptedException expected)
+        {
+            // the client gave up
+        }
     }
 
 
@@ -271,17 +288,52 @@ class UrlFileFetcherTest
 
 
     @Test
-    void aSlowButSteadyDownloadLongerThanTheStallWindowSucceeds() throws IOException
+    void aSlowButSteadyDownloadLongerThanTheTimeoutSucceeds() throws IOException
     {
         // owner 2026-10-24: download-timeout bounds a STALL of the body, not its whole duration —
-        // ~600 ms of a byte every 50 ms passes a 200 ms stall window (red before: it failed at
-        // the then total deadline)
+        // ~1.2 s of a byte every 100 ms passes a 500 ms stall window (red before: it failed at
+        // the then total deadline). The header timeout is the same 500 ms, as in production
+        // (one property sets both): the JDK's HttpRequest.timeout must cover the response
+        // headers only, never the body that streams after them (RB8 9).
         Session session = sessions.create();
+        Duration timeout = Duration.ofMillis(500);
         long start = System.nanoTime();
-        Session.FileEntry entry = bounded(Duration.ofMillis(200), Duration.ofSeconds(5))
-                .fetch(session.id(), base + "/steady.csv", null).entry();
+        Session.FileEntry entry = new UrlFileFetcher(sessions, 20, timeout, timeout,
+                Duration.ofSeconds(10)).fetch(session.id(), base + "/steady.csv", null).entry();
         assertThat(entry.size()).isEqualTo(12L);
-        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(4));
+    }
+
+
+    @Test
+    void aSecondFetchIntoTheSameSessionIsNotStalledByAFirstStillStreaming() throws Exception
+    {
+        // RB8 1: the stall watchdog is armed when the headers arrive, and the body used to be
+        // read only once the session's lock was free — which the first fetch held for its whole
+        // body. The second fetch then waited out A's ~1.2 s with no byte read and failed as
+        // "stalled" at its 500 ms bound. Both now stream outside the lock.
+        Session session = sessions.create();
+        UrlFileFetcher fetcher = bounded(Duration.ofMillis(500), Duration.ofSeconds(10));
+        java.util.concurrent.CompletableFuture<Session.FileEntry> first = java.util.concurrent.CompletableFuture
+                .supplyAsync(() ->
+                {
+                    try
+                    {
+                        return fetcher.fetch(session.id(), base + "/slow.csv", null).entry();
+                    }
+                    catch (IOException e)
+                    {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                });
+        assertThat(slowStreaming.await(5, TimeUnit.SECONDS)).isTrue();
+
+        Session.FileEntry second = fetcher.fetch(session.id(), base + "/data.csv", null).entry();
+
+        assertThat(second.size()).isEqualTo(10L);
+        assertThat(first.get(10, TimeUnit.SECONDS).size()).isEqualTo(12L);
+        assertThat(session.files()).extracting(Session.FileEntry::filename)
+                .containsExactlyInAnyOrder("slow.csv", "data.csv");
     }
 
 
@@ -303,17 +355,17 @@ class UrlFileFetcherTest
     @Test
     void aBodyTricklingPastTheMaximumDurationFailsAndIsRemoved()
     {
-        // RS17: a byte every 100 ms never trips the 200 ms stall bound, so only the maximum
+        // RS17: a byte every 100 ms never trips the 500 ms stall bound, so only the maximum
         // duration ends it
         Session session = sessions.create();
         long start = System.nanoTime();
-        assertThatThrownBy(() -> bounded(Duration.ofMillis(200), Duration.ofSeconds(1))
+        assertThatThrownBy(() -> bounded(Duration.ofMillis(500), Duration.ofSeconds(1))
                 .fetch(session.id(), base + "/trickle.csv", null))
                         .isInstanceOf(HttpTimeoutException.class)
                         .hasMessageContaining(UrlFileFetcher.MAX_DURATION_PROPERTY);
         Duration took = Duration.ofNanos(System.nanoTime() - start);
         assertThat(took).isGreaterThanOrEqualTo(Duration.ofSeconds(1))
-                .isLessThan(Duration.ofSeconds(2));
+                .isLessThan(Duration.ofMillis(2500));
         assertThat(session.hasFile("trickle.csv")).isFalse();
         assertThat(Files.exists(session.directory().resolve("trickle.csv"))).isFalse();
     }
