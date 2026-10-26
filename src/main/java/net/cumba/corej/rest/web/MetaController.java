@@ -179,10 +179,12 @@ public class MetaController
                     + "no such package exists.")
     public RuleOptions rules(@RequestParam("package") String packageName)
     {
-        Path dir = Path.of(StudyValidationService.effectiveRulesDir());
+        // absolute before normalised: a relative "." normalises to the empty path, whose
+        // children have no parent to compare, so every valid package was refused (RB8 3)
+        Path dir = Path.of(StudyValidationService.effectiveRulesDir()).toAbsolutePath().normalize();
         Path pack = dir.resolve(RULE_PACKAGE_PREFIX + packageName + RULE_PACKAGE_SUFFIX);
         if (!PACKAGE_NAME.matcher(packageName).matches() || packageName.contains("..")
-                || !dir.normalize().equals(pack.normalize().getParent()))
+                || !dir.equals(pack.normalize().getParent()))
         {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "not a rule package name: '" + packageName + "'");

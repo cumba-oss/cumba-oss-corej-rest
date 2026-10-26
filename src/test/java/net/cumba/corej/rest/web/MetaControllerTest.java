@@ -169,6 +169,19 @@ class MetaControllerTest
 
 
     @Test
+    void aValidPackageNameIsServedUnderARulesDirectoryOfDot()
+    {
+        // RB8 3: with corej.rules.dir=. the containment check compared "." normalised (the empty
+        // path) with the parent of "rules-<name>.json" normalised (null), so EVERY valid package
+        // was refused with 400. The module directory has no rules-*.json, so the answer is empty.
+        System.setProperty("corej.rules.dir", ".");
+        assertThat(new MetaController().rules("cdisc-sdtmig-3-4").rules()).isEmpty();
+        assertThatThrownBy(() -> new MetaController().rules("../outside"))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+
+    @Test
     void rulesReturnsCoreIdsAndUseCasesForThePackage() throws IOException
     {
         Files.writeString(rulesDir.resolve("rules-cdisc-sdtmig-3-4.json"), "{\"rules\":{"
