@@ -428,6 +428,7 @@ class SessionRegistryTest
 
 
     @Test
+    @SuppressWarnings("PMD.CloseResource") // addFile reads the body to its end; nothing to close
     void aSecondUploadOfANameBeingStaged_isRefusedBeforeItsBodyIsRead(@TempDir Path tmp)
         throws Exception
     {
@@ -495,6 +496,7 @@ class SessionRegistryTest
 
 
     @Test
+    @SuppressWarnings("PMD.CloseResource") // addFile reads the body to its end; nothing to close
     void anUploadThatFailsMidStreamLeavesNoStagingFileAndNoEntry(@TempDir Path tmp)
         throws IOException
     {
