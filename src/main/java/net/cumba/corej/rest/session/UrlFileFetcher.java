@@ -521,6 +521,10 @@ public final class UrlFileFetcher
             {
                 tally(1);
             }
+            else
+            {
+                watchdog.cancel();
+            }
             return b;
         }
 
@@ -532,6 +536,12 @@ public final class UrlFileFetcher
             if (n > 0)
             {
                 tally(n);
+            }
+            else if (n < 0)
+            {
+                // the body is complete and met its bounds: a failure of the commit that follows
+                // (the move into the session) is never reported as a timeout (RB8 review L6)
+                watchdog.cancel();
             }
             return n;
         }

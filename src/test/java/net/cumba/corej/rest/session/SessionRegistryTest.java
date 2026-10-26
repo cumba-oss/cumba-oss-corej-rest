@@ -378,6 +378,122 @@ class SessionRegistryTest
     }
 
 
+    /**
+     * A body that blocks after its first byte until {@code aRelease} is counted down, counting
+     * {@code aReading} down when it gets there; two bytes in all ("ab").
+     */
+    private static InputStream blockingBody(CountDownLatch aReading, CountDownLatch aRelease)
+    {
+        return new InputStream()
+        {
+
+            private int sent;
+
+            @Override
+            public int read() throws IOException
+            {
+                if (sent == 1)
+                {
+                    aReading.countDown();
+                    try
+                    {
+                        aRelease.await(10, TimeUnit.SECONDS);
+                    }
+                    catch (InterruptedException e)
+                    {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return sent < 2 ? 'a' + sent++ : -1;
+            }
+
+
+            @Override
+            public int read(byte[] aBuf, int aOff, int aLen) throws IOException
+            {
+                if (aLen == 0)
+                {
+                    return 0;
+                }
+                int b = read();
+                if (b < 0)
+                {
+                    return -1;
+                }
+                aBuf[aOff] = (byte) b;
+                return 1;
+            }
+        };
+    }
+
+
+    @Test
+    void aSecondUploadOfANameBeingStaged_isRefusedBeforeItsBodyIsRead(@TempDir Path tmp)
+        throws Exception
+    {
+        // RB8 review M1: with the content streaming outside the lock, both uploads of one name
+        // passed the "already staged?" check, both streamed their whole body, and the second
+        // commit replaced the first file. The name is reserved before the body is read now: the
+        // second upload fails at once, unread, and the first one's bytes stay.
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        CountDownLatch reading = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicReference<Object> firstOutcome = new AtomicReference<>();
+        Thread first = new Thread(() ->
+        {
+            try
+            {
+                firstOutcome.set(
+                        registry.addFile(session.id(), "DM.csv", blockingBody(reading, release)));
+            }
+            catch (IOException | RuntimeException e)
+            {
+                firstOutcome.set(e);
+            }
+        });
+        first.start();
+        java.util.concurrent.atomic.AtomicBoolean secondRead = new java.util.concurrent.atomic.AtomicBoolean();
+        InputStream second = new InputStream()
+        {
+
+            @Override
+            public int read()
+            {
+                secondRead.set(true);
+                return -1;
+            }
+
+
+            @Override
+            public int read(byte[] aBuf, int aOff, int aLen)
+            {
+                secondRead.set(true);
+                return -1;
+            }
+        };
+        try
+        {
+            assertThat(reading.await(10, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> registry.addFile(session.id(), "DM.csv", second))
+                    .isInstanceOf(DuplicateFileException.class);
+            assertThat(secondRead).as("the second body is never read").isFalse();
+        }
+        finally
+        {
+            release.countDown();
+            first.join(15_000);
+        }
+        assertThat(firstOutcome.get()).isInstanceOf(Session.FileEntry.class);
+        assertThat(Files.readString(session.directory().resolve("DM.csv"))).isEqualTo("ab");
+        try (Stream<Path> left = Files.list(tmp))
+        {
+            assertThat(left.map(p -> p.getFileName().toString()))
+                    .containsExactlyInAnyOrder(session.id(), session.id() + ".session.json");
+        }
+    }
+
+
     @Test
     void anUploadThatFailsMidStreamLeavesNoStagingFileAndNoEntry(@TempDir Path tmp)
         throws IOException
@@ -420,6 +536,8 @@ class SessionRegistryTest
                     .containsExactlyInAnyOrder(session.id(), session.id() + ".session.json");
         }
         assertThat(session.directory()).isEmptyDirectory();
+        // the failed upload gave its name up: the next one of that name is staged
+        assertThat(registry.addFile(session.id(), "DM.csv", bytes("ok")).size()).isEqualTo(2L);
     }
 
 

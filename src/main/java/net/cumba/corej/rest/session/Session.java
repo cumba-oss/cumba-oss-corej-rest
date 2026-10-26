@@ -8,6 +8,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import org.jspecify.annotations.Nullable;
@@ -31,6 +32,9 @@ public final class Session
     private volatile @Nullable String name;
 
     private final ConcurrentMap<String, FileEntry> files = new ConcurrentHashMap<>();
+
+    /** The names an upload is streaming in under right now ({@link #reserve}). */
+    private final Set<String> reserved = ConcurrentHashMap.newKeySet();
 
     /**
      * The monitor {@link SessionRegistry#withSessionLocked} holds: a run start, a rename, an
@@ -112,24 +116,47 @@ public final class Session
 
 
     /**
-     * Move a fully written, hashed upload into the session under {@code filename}, which must
-     * already be a validated bare name. Called under the session's lock
-     * ({@link SessionRegistry#withSessionLocked}), as every other change of the file set is, so the
-     * presence check and the entry cannot be split by a concurrent upload or delete. The entry is
-     * listed only once the file is in place.
+     * Reserve a validated bare name for one upload, before its content is read: of two uploads of
+     * one name only the first gets it, and a name already in the session is refused. Held until
+     * {@link #release}; the holder alone can commit the name, because the entry is put
+     * ({@link #commitFile}) before the reservation is released.
      *
      * @throws DuplicateFileException
-     *             if the name is already present; {@code staged} is left where it is
+     *             if the name is in the session or another upload holds it
+     */
+    void reserve(String filename)
+    {
+        if (!reserved.add(filename))
+        {
+            throw new DuplicateFileException(id, filename);
+        }
+        if (files.containsKey(filename))
+        {
+            reserved.remove(filename);
+            throw new DuplicateFileException(id, filename);
+        }
+    }
+
+
+    /** Give up the reservation of {@link #reserve}, committed or not. */
+    void release(String filename)
+    {
+        reserved.remove(filename);
+    }
+
+
+    /**
+     * Move a fully written, hashed upload into the session under {@code filename}, which the caller
+     * holds the reservation of ({@link #reserve}), so no other entry of that name can appear
+     * meanwhile. Called under the session's lock ({@link SessionRegistry#withSessionLocked}) as
+     * every other change of the file set is. The entry is listed only once the file is in place.
+     *
      * @throws IOException
      *             if the move fails; nothing is listed
      */
     FileEntry commitFile(String filename, Path staged, long size, Instant uploadedAt, String sha256)
         throws IOException
     {
-        if (files.containsKey(filename))
-        {
-            throw new DuplicateFileException(id, filename);
-        }
         Path target = directory.resolve(filename);
         try
         {

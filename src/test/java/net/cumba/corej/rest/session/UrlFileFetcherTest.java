@@ -204,6 +204,21 @@ class UrlFileFetcherTest
     }
 
 
+    /**
+     * No upload's staging file is left in the sessions base directory: a failed download's partial
+     * body lives there, not in the session directory (RB8 1), so a check of the session directory
+     * alone could no longer see it (RB8 review L2).
+     */
+    private static void assertNoStagingFileLeft() throws IOException
+    {
+        try (java.util.stream.Stream<Path> files = Files.list(stagingBase.resolve("sessions")))
+        {
+            assertThat(files.map(p -> p.getFileName().toString()))
+                    .noneMatch(n -> n.startsWith(SessionRegistry.STAGING_PREFIX));
+        }
+    }
+
+
     @Test
     void fetchDownloadsAndStagesFile() throws IOException
     {
@@ -249,7 +264,7 @@ class UrlFileFetcherTest
 
 
     @Test
-    void fetchAbortsOversizeDownload()
+    void fetchAbortsOversizeDownload() throws IOException
     {
         Session session = sessions.create();
         assertThatThrownBy(() -> fetcher.fetch(session.id(), base + "/big", "big.bin"))
@@ -258,6 +273,7 @@ class UrlFileFetcherTest
         assertThat(session.hasFile("big.bin")).isFalse();
         // ...and from disk (no orphan left behind).
         assertThat(Files.exists(session.directory().resolve("big.bin"))).isFalse();
+        assertNoStagingFileLeft();
     }
 
 
@@ -338,7 +354,7 @@ class UrlFileFetcherTest
 
 
     @Test
-    void aBodyThatStallsFailsAtTheStallBoundAndIsRemoved()
+    void aBodyThatStallsFailsAtTheStallBoundAndIsRemoved() throws IOException
     {
         Session session = sessions.create();
         long start = System.nanoTime();
@@ -349,11 +365,12 @@ class UrlFileFetcherTest
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
         assertThat(session.hasFile("stalled.csv")).isFalse();
         assertThat(Files.exists(session.directory().resolve("stalled.csv"))).isFalse();
+        assertNoStagingFileLeft();
     }
 
 
     @Test
-    void aBodyTricklingPastTheMaximumDurationFailsAndIsRemoved()
+    void aBodyTricklingPastTheMaximumDurationFailsAndIsRemoved() throws IOException
     {
         // RS17: a byte every 100 ms never trips the 500 ms stall bound, so only the maximum
         // duration ends it
@@ -368,6 +385,7 @@ class UrlFileFetcherTest
                 .isLessThan(Duration.ofMillis(2500));
         assertThat(session.hasFile("trickle.csv")).isFalse();
         assertThat(Files.exists(session.directory().resolve("trickle.csv"))).isFalse();
+        assertNoStagingFileLeft();
     }
 
 

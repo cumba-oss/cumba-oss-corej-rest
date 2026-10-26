@@ -385,9 +385,10 @@ public class SessionRegistry
      * fetch, its stall watchdog armed, used to wait out the first one's whole body and fail as
      * "stalled"). A delete that lands mid-upload removes the session at once; the upload then finds
      * it gone under the lock, removes its staging file and fails with
-     * {@link SessionNotFoundException} — it never writes the manifest of a deleted session back. A
-     * name already staged is refused before the content is read, and again under the lock, so of
-     * two concurrent uploads of one name exactly one wins.
+     * {@link SessionNotFoundException} — it never writes the manifest of a deleted session back.
+     * The name is reserved before the content is read ({@link Session#reserve}): a name already
+     * staged, or being staged by another upload, is refused at once, so of two concurrent uploads
+     * of one name exactly one streams its body and wins.
      *
      * @throws SessionNotFoundException
      *             unknown session, or one deleted while the content streamed
@@ -401,28 +402,34 @@ public class SessionRegistry
     {
         Session target = get(sessionId);
         String bare = validateFilename(filename);
-        if (target.hasFile(bare))
-        {
-            throw new DuplicateFileException(sessionId, bare);
-        }
-        Instant uploadedAt = Instant.now();
-        Staged staged = stage(content);
+        // the name is this upload's from here until it is committed or given up: a second upload
+        // of it fails now, before its body is read (RB8 review M1)
+        target.reserve(bare);
         try
         {
-            return withSessionLocked(sessionId, session ->
+            Instant uploadedAt = Instant.now();
+            Staged staged = stage(content);
+            try
             {
-                Session.FileEntry entry = session.commitFile(bare, staged.path(), staged.size(),
-                        uploadedAt, staged.sha256());
-                // Refresh the manifest only after the file is in place, so a
-                // DuplicateFileException or a failed move never rewrites it.
-                writeManifest(session);
-                return entry;
-            });
+                return withSessionLocked(sessionId, session ->
+                {
+                    Session.FileEntry entry = session.commitFile(bare, staged.path(), staged.size(),
+                            uploadedAt, staged.sha256());
+                    // Refresh the manifest only after the file is in place, so a failed move
+                    // never rewrites it.
+                    writeManifest(session);
+                    return entry;
+                });
+            }
+            finally
+            {
+                // gone after a successful move; otherwise the staged copy is the only trace left
+                deleteStagingFile(staged.path());
+            }
         }
         finally
         {
-            // gone after a successful move; otherwise the staged copy is the only trace left
-            deleteStagingFile(staged.path());
+            target.release(bare);
         }
     }
 
