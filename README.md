@@ -463,7 +463,9 @@ runs this image behind the validator SPA.
 ## What is deliberately not here
 
 - **The web SPA.** See `bundle-web` above.
-- **The rule editor.** Not part of the open-source distribution.
+- **The rule editor.** It has repositories of its own:
+  [`cumba-oss-corej-rule-editor-web`](https://github.com/cumba-oss/cumba-oss-corej-rule-editor-web)
+  and [`cumba-oss-corej-rule-editor-rest`](https://github.com/cumba-oss/cumba-oss-corej-rule-editor-rest).
 
 ## Licence
 
