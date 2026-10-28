@@ -19,6 +19,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import net.cumba.cdisc.define.DefineSupport;
 import net.cumba.cdisc.define.DefineXmlParser;
 import net.cumba.cdisc.define.ODM;
@@ -79,6 +80,12 @@ public final class UrlFileFetcher
 
     private final HttpClient httpClient;
 
+    /** The watchdog's clock, in nanoseconds ({@link System#nanoTime} outside a test). */
+    private final LongSupplier clock;
+
+    /** Schedules the watchdog's next check ({@link #DEADLINES} outside a test). */
+    private final Scheduler scheduler;
+
     /**
      * Spring constructor: reads the download size cap ({@code corej.sessions.max-download-bytes}),
      * the timeout ({@code corej.sessions.download-timeout}: connect, headers and body stall) and
@@ -105,12 +112,28 @@ public final class UrlFileFetcher
 
 
     /**
-     * The test seam: the header timeout apart from the body's stall bound, so a test can drive a
-     * millisecond stall without a millisecond header wait.
+     * The test seam: the header timeout apart from the body's stall bound, so a test can bound the
+     * body without bounding the wait for the headers alike.
      */
     UrlFileFetcher(SessionRegistry registry, long maxBytes, Duration headerTimeout, Duration stall,
             Duration maxDuration)
     {
+        this(registry, maxBytes, headerTimeout, stall, maxDuration, System::nanoTime,
+                UrlFileFetcher::onDeadlines);
+    }
+
+
+    /**
+     * The clock seam: the body bounds measured on {@code clock} and checked when {@code scheduler}
+     * runs the watchdog, so a test drives a stall or the maximum duration without waiting for it —
+     * a real-time bound flakes on a loaded runner and costs its wall-clock under every Pitest
+     * mutant (corej-rest CI run 44357).
+     */
+    UrlFileFetcher(SessionRegistry registry, long maxBytes, Duration headerTimeout, Duration stall,
+            Duration maxDuration, LongSupplier clock, Scheduler scheduler)
+    {
+        this.clock = clock;
+        this.scheduler = scheduler;
         this.registry = registry;
         this.maxBytes = maxBytes;
         this.timeout = positive(headerTimeout, TIMEOUT_PROPERTY);
@@ -163,7 +186,7 @@ public final class UrlFileFetcher
      * {@link HttpRequest#timeout} bounds the wait for the response headers only: with
      * {@code BodyHandlers.ofInputStream()} the response is complete once its headers are in, and
      * the body that streams after them is the watchdog's (pinned by
-     * {@code UrlFileFetcherTest.aSlowButSteadyDownloadLongerThanTheTimeoutSucceeds}, RB8 9).
+     * {@code UrlFileFetcherStreamingTest}, RB8 9).
      */
     private Session.FileEntry download(String sessionId, URI uri, String name) throws IOException
     {
@@ -185,7 +208,7 @@ public final class UrlFileFetcher
                 throw new InvalidUrlException(
                         "Remote returned HTTP " + response.statusCode() + " for " + uri);
             }
-            Watchdog watchdog = new Watchdog(body);
+            Watchdog watchdog = new Watchdog(body, stall, maxDuration, clock, scheduler);
             watchdog.arm(Math.min(stall.toNanos(), maxDuration.toNanos()));
             try (InputStream capped = new LimitedInputStream(body, maxBytes, watchdog))
             {
@@ -226,47 +249,62 @@ public final class UrlFileFetcher
      * passed (a close from another thread ends a blocked read), and otherwise re-arms itself for
      * the next possible expiry. Each byte read only records the time — no rescheduling per read.
      */
-    private final class Watchdog implements Runnable
+    static final class Watchdog implements Runnable
     {
 
         private final InputStream body;
 
-        private final long started = System.nanoTime();
+        private final Duration stall;
 
-        private volatile long lastByte = started;
+        private final Duration maxDuration;
+
+        private final LongSupplier clock;
+
+        private final Scheduler scheduler;
+
+        private final long started;
+
+        private volatile long lastByte;
 
         /** The expiry's explanation, set once by the task; null while the download may run. */
         final AtomicReference<String> expired = new AtomicReference<>();
 
         private volatile boolean done;
 
-        private volatile @Nullable ScheduledFuture<?> next;
+        private volatile @Nullable Runnable next;
 
-        Watchdog(InputStream aBody)
+        Watchdog(InputStream aBody, Duration aStall, Duration aMaxDuration, LongSupplier aClock,
+                Scheduler aScheduler)
         {
             body = aBody;
+            stall = aStall;
+            maxDuration = aMaxDuration;
+            clock = aClock;
+            scheduler = aScheduler;
+            started = aClock.getAsLong();
+            lastByte = started;
         }
 
 
         void progress()
         {
-            lastByte = System.nanoTime();
+            lastByte = clock.getAsLong();
         }
 
 
         void arm(long aDelayNanos)
         {
-            next = DEADLINES.schedule(this, Math.max(0L, aDelayNanos), TimeUnit.NANOSECONDS);
+            next = scheduler.schedule(this, Math.max(0L, aDelayNanos));
         }
 
 
         void cancel()
         {
             done = true;
-            ScheduledFuture<?> f = next;
-            if (f != null)
+            Runnable cancelNext = next;
+            if (cancelNext != null)
             {
-                f.cancel(false);
+                cancelNext.run();
             }
         }
 
@@ -278,7 +316,7 @@ public final class UrlFileFetcher
             {
                 return;
             }
-            long now = System.nanoTime();
+            long now = clock.getAsLong();
             long capAt = started + maxDuration.toNanos();
             long stallAt = lastByte + stall.toNanos();
             if (now - capAt >= 0)
@@ -314,6 +352,20 @@ public final class UrlFileFetcher
         {
             LOG.debug("Closing a download at its deadline failed", e);
         }
+    }
+
+    /** Runs a task once after a delay; returns the action that cancels it. */
+    @FunctionalInterface
+    interface Scheduler
+    {
+
+        Runnable schedule(Runnable task, long delayNanos);
+    }
+
+    private static Runnable onDeadlines(Runnable aTask, long aDelayNanos)
+    {
+        ScheduledFuture<?> f = DEADLINES.schedule(aTask, aDelayNanos, TimeUnit.NANOSECONDS);
+        return () -> f.cancel(false);
     }
 
 

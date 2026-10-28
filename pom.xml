@@ -360,7 +360,12 @@
             was honoured — the untested CLIs the author had already excluded were
             inflating the denominator.
         -->
-        <pitest.excludedTestClasses/>
+        <!--
+            UrlFileFetcherStreamingTest: its bodies outlast their stall bound on
+            the wall clock, seconds per test under every covering mutant; the
+            bounds' logic is killed on a fake clock instead (CI run 44357).
+        -->
+        <pitest.excludedTestClasses>net.cumba.corej.rest.session.UrlFileFetcherStreamingTest</pitest.excludedTestClasses>
         <pitest.excludedClasses/>
 
         <!--
