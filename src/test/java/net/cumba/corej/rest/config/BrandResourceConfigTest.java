@@ -124,6 +124,37 @@ class BrandResourceConfigTest
     }
 
 
+    /**
+     * The failure names the external directory it looked in, and only when one is configured; only
+     * a sub-directory holding a {@code brand.css} counts as an available brand.
+     */
+    @Test
+    void anUnknownNameNamesTheDirectorySearchedAndListsOnlyRealBrands() throws IOException
+    {
+        external("acme");
+        Path brands = tmp.resolve("brands");
+        Files.createDirectories(brands.resolve("no-css"));
+        Files.writeString(brands.resolve("stray.txt"), "not a brand");
+        ResourceLoader loader = new DefaultResourceLoader();
+
+        IllegalStateException withDirectory = assertThrows(IllegalStateException.class,
+                () -> BrandResourceConfig.resolve(brand("nope", brands.toString()), loader));
+        assertTrue(
+                withDirectory.getMessage().contains("has no brand.css under "
+                        + brands.toAbsolutePath() + " and is not packaged"),
+                withDirectory.getMessage());
+        assertEquals(List.of("acme", "neutral", "p300"),
+                BrandResourceConfig.available(brands, loader));
+
+        IllegalStateException without = assertThrows(IllegalStateException.class,
+                () -> BrandResourceConfig.resolve(brand("nope", null), loader));
+        assertTrue(
+                without.getMessage()
+                        .contains("corej.brand.name \"nope\" has no brand.css and is not packaged"),
+                without.getMessage());
+    }
+
+
     @Test
     void invalidNameFailsBeforeAnyPathIsBuilt()
     {

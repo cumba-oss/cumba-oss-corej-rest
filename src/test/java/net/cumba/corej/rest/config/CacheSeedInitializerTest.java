@@ -373,6 +373,222 @@ class CacheSeedInitializerTest
     }
 
 
+    /**
+     * An existing store that is not re-seeded is still published for the engine: a
+     * zero-configuration restart finds its store through this publication.
+     */
+    @Test
+    void anExistingStoreThatIsNotReseededIsStillPublished(@TempDir Path root) throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        Path pkl = pickleDir(root);
+        Path target = root.resolve("metadata-cache.zip");
+        initializer(pkl, target, false).run(new DefaultApplicationArguments());
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+
+        initializer(pkl, target, false).run(new DefaultApplicationArguments());
+
+        assertEquals(target.toAbsolutePath().toString(),
+                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY));
+    }
+
+
+    /**
+     * {@code from-api} is checked for a key, and only that: a {@code from-dir} that is absent or
+     * blank is no contradiction, and a missing key is the WARN that names it, never a seeding
+     * failure.
+     */
+    @Test
+    void fromApiWithoutAKeyNamesTheMissingKeyWhateverABlankFromDir(@TempDir Path root)
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("CDISC_API_KEY") == null
+                        && System.getProperty("cdisc.library.api.key") == null,
+                "a CDISC Library API key is configured — the keyless skip is untestable");
+        for (String fromDir : java.util.Arrays.asList(null, "", "  "))
+        {
+            CorejProperties props = new CorejProperties();
+            props.getCacheSeed().setEnabled(true);
+            props.getCacheSeed().setFromApi(true);
+            props.getCacheSeed().setFromDir(fromDir);
+            props.getCacheSeed().setTargetStore(root.resolve("metadata-cache.zip").toString());
+            try (LogCapture log = new LogCapture())
+            {
+                new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
+
+                List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+                assertEquals(1, warnings.size(), fromDir + ": " + warnings);
+                assertTrue(
+                        warnings.get(0).startsWith(
+                                "corej.cache-seed.from-api needs a CDISC" + " Library API key"),
+                        fromDir + ": " + warnings);
+            }
+            assertFalse(Files.exists(root.resolve("metadata-cache.zip")));
+        }
+    }
+
+
+    /**
+     * Without a {@code target-store} the engine's configured store is seeded: the same file the
+     * engine will read.
+     */
+    @Test
+    void withoutATargetStoreTheEnginesConfiguredStoreIsSeeded(@TempDir Path root) throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the system-property tier is untestable");
+        Path configured = root.resolve("engine-store.zip");
+        System.setProperty(StoreMetadataProviderFactory.STORE_PROPERTY, configured.toString());
+        CorejProperties props = new CorejProperties();
+        props.getCacheSeed().setEnabled(true);
+        props.getCacheSeed().setFromDir(pickleDir(root).toString());
+
+        new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
+
+        try (MetadataStore opened = MetadataStore.open(configured))
+        {
+            assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages());
+        }
+    }
+
+
+    /**
+     * With nothing configured, the target is the application's default store. The source here does
+     * not exist, so nothing is written there; the log names the target that was chosen.
+     */
+    @Test
+    void withNothingConfiguredTheDefaultStoreIsTheTarget(@TempDir Path root) throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the default tier is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        CorejProperties props = new CorejProperties();
+        props.getCacheSeed().setEnabled(true);
+        props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
+        Path defaultStore = net.cumba.datatable.metadatacache.MetadataCacheLocator.defaultStore()
+                .toAbsolutePath();
+        try (LogCapture log = new LogCapture())
+        {
+            new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
+
+            // Seeded or found already there: either way the line names the chosen target.
+            List<String> info = log.messagesAt(ch.qos.logback.classic.Level.INFO);
+            assertTrue(info.stream().anyMatch(
+                    m -> m.startsWith("Seeding metadata store at " + defaultStore + " ") || m
+                            .startsWith("Metadata store at " + defaultStore + " already exists")),
+                    info::toString);
+        }
+    }
+
+
+    /**
+     * Without {@code from-dir} the pickles come from the configured source archive: repository,
+     * ref, path inside the archive and URL template, each as configured. A local server stands in
+     * for the forge and records what was asked of it.
+     */
+    @Test
+    void withoutFromDirTheConfiguredArchiveIsDownloadedAndSeeded(@TempDir Path root)
+        throws IOException
+    {
+        byte[] archive = archiveWithPickleUnder(root, "repo-v7/meta/pkl/");
+        List<String> requested = new java.util.concurrent.CopyOnWriteArrayList<>();
+        com.sun.net.httpserver.HttpServer server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+        server.createContext("/", exchange ->
+        {
+            requested.add(exchange.getRequestURI().toString());
+            boolean known = "/forge/repo/download/v7.tgz"
+                    .equals(exchange.getRequestURI().getPath());
+            exchange.sendResponseHeaders(known ? 200 : 404, known ? archive.length : -1);
+            if (known)
+            {
+                exchange.getResponseBody().write(archive);
+            }
+            exchange.close();
+        });
+        server.start();
+        try
+        {
+            Path target = root.resolve("metadata-cache.zip");
+            CorejProperties props = new CorejProperties();
+            CorejProperties.CacheSeed seed = props.getCacheSeed();
+            seed.setEnabled(true);
+            seed.setRepoUri("http://127.0.0.1:" + server.getAddress().getPort() + "/forge/repo");
+            seed.setRef("v7");
+            seed.setRepoPath("meta/pkl");
+            seed.setArchiveUrlTemplate("{repo}/download/{ref}.tgz");
+            seed.setTargetStore(target.toString());
+
+            new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
+
+            assertEquals(List.of("/forge/repo/download/v7.tgz"), requested);
+            try (MetadataStore opened = MetadataStore.open(target))
+            {
+                assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages(),
+                        "the pickle under the configured repo-path was seeded");
+            }
+        }
+        finally
+        {
+            server.stop(0);
+        }
+    }
+
+
+    /** A gzipped tar holding the CT pickle of {@link #pickleDir} under {@code aEntryDir}. */
+    private static byte[] archiveWithPickleUnder(Path aRoot, String aEntryDir) throws IOException
+    {
+        byte[] pickle = Files.readAllBytes(pickleDir(aRoot).resolve("sdtmct-2024-09-27.pkl"));
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (org.apache.commons.compress.archivers.tar.TarArchiveOutputStream tar = new org.apache.commons.compress.archivers.tar.TarArchiveOutputStream(
+                new java.util.zip.GZIPOutputStream(bytes)))
+        {
+            org.apache.commons.compress.archivers.tar.TarArchiveEntry entry = new org.apache.commons.compress.archivers.tar.TarArchiveEntry(
+                    aEntryDir + "sdtmct-2024-09-27.pkl");
+            entry.setSize(pickle.length);
+            tar.putArchiveEntry(entry);
+            tar.write(pickle);
+            tar.closeArchiveEntry();
+        }
+        return bytes.toByteArray();
+    }
+
+    /** The messages {@link CacheSeedInitializer} logs while this capture is open. */
+    private static final class LogCapture implements AutoCloseable
+    {
+
+        private final ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger(CacheSeedInitializer.class);
+
+        private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+
+        private final ch.qos.logback.classic.Level previous = logger.getLevel();
+
+        LogCapture()
+        {
+            appender.start();
+            logger.addAppender(appender);
+            logger.setLevel(ch.qos.logback.classic.Level.TRACE);
+        }
+
+
+        List<String> messagesAt(ch.qos.logback.classic.Level aLevel)
+        {
+            return appender.list.stream().filter(e -> e.getLevel().equals(aLevel))
+                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
+        }
+
+
+        @Override
+        public void close()
+        {
+            logger.detachAppender(appender);
+            logger.setLevel(previous);
+            appender.stop();
+        }
+    }
+
     @Test
     void defaultsLeaveSeedingDisabled()
     {
