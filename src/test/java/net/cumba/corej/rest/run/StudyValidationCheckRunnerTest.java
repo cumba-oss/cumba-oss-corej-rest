@@ -830,6 +830,53 @@ class StudyValidationCheckRunnerTest
     }
 
 
+    /** A reference-data file of a library format must still be one the session holds. */
+    @Test
+    void validateRejectsReferenceDataTheSessionDoesNotHold()
+    {
+        assertThatThrownBy(
+                () -> StudyValidationCheckRunner.validate(withReferenceData("absent.cdt"), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessage("'referenceDataFilenames' references a file not in the"
+                                + " session: absent.cdt");
+    }
+
+
+    /**
+     * The format named in the rejection: a trailing dot is no extension, a leading dot starts one.
+     */
+    @Test
+    void validateRejectionNamesTheFormatOfAnEdgeCaseName() throws Exception
+    {
+        sessions.addFile(session.id(), "ref.", bytes("x"));
+        sessions.addFile(session.id(), ".zzz", bytes("x"));
+        assertThatThrownBy(
+                () -> StudyValidationCheckRunner.validate(withReferenceData("ref."), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("names 'ref.', whose missing file extension cannot");
+        assertThatThrownBy(
+                () -> StudyValidationCheckRunner.validate(withReferenceData(".zzz"), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("names '.zzz', whose format 'zzz' cannot");
+    }
+
+
+    /** The supported list leaves out the blank extension of the folder library. */
+    @Test
+    void validateRejectionListsNoBlankFormat()
+    {
+        IDataTableManager stub = mock(IDataTableManager.class);
+        when(stub.getSupportedDataLibraryInfos()).thenReturn(List.of(
+                FileInfo.createFor("", "Folder", UUID.randomUUID().toString()),
+                FileInfo.createFor("cdt", "Cumba data table", UUID.randomUUID().toString())));
+
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(withReferenceData("ref.parquet"), session, stub))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("Supported reference-data formats: cdt. ");
+    }
+
+
     /** A bare name with no extension resolves to no format at all, so it cannot be a library. */
     @Test
     void validateRejectsReferenceDataWithNoExtension()

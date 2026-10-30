@@ -203,4 +203,51 @@ class RunRegistryTest
         assertThat(second.unreadableRunRecords()).containsExactly("run-bad.json");
         assertThat(second.isRehydrationComplete()).isTrue();
     }
+
+
+    /** The FAILED state a restart gives an interrupted run is written back to its record. */
+    @Test
+    void reloadPersistsTheFailureOfAnInterruptedRun(@TempDir Path dir)
+    {
+        ReportStore store = store(dir);
+        RunRegistry first = registry(store);
+        CheckRun r = run("r1", "s1");
+        first.register(r);
+        r.markRunning();
+        first.persist(r);
+
+        registry(store).reload();
+
+        assertThat(store.loadAllRunRecords().records()).singleElement()
+                .satisfies(rec -> assertThat(rec.status()).isEqualTo("FAILED"));
+    }
+
+
+    /** A clean scan is complete; one that cannot list the directory says so. */
+    @Test
+    void rehydrationReportsWhetherTheScanCompleted(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = store(dir);
+        RunRegistry clean = registry(store);
+        clean.reload();
+        assertThat(clean.isRehydrationComplete()).isTrue();
+
+        java.nio.file.attribute.PosixFileAttributeView view = Files.getFileAttributeView(dir,
+                java.nio.file.attribute.PosixFileAttributeView.class);
+        org.junit.jupiter.api.Assumptions.assumeTrue(view != null, "no POSIX permissions here");
+        view.setPermissions(java.util.Set.of());
+        try
+        {
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(dir),
+                    "this user lists a mode-000 directory (root): the truncated scan is untestable");
+            RunRegistry truncated = registry(store);
+            truncated.reload();
+            assertThat(truncated.isRehydrationComplete()).isFalse();
+        }
+        finally
+        {
+            view.setPermissions(
+                    java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
+        }
+    }
 }

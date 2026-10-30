@@ -103,4 +103,18 @@ class CheckRunTest
         run.requestCancel();
         assertThat(run.isCancelRequested()).isTrue();
     }
+
+
+    /** A run restored from its record carries the record's executed-rule count. */
+    @Test
+    void restoreCarriesTheExecutedRuleCount()
+    {
+        String now = java.time.Instant.now().toString();
+        CheckRun run = CheckRun.restore(new RunRecord("r1", "s1",
+                new CheckRunRequest(null, null, null, null, null, null, null, null, null),
+                "SUCCEEDED", now, now, now, 3, 3, 120, 7, null));
+
+        assertThat(run.rulesExecuted()).isEqualTo(120);
+        assertThat(run.findingCount()).isEqualTo(7);
+    }
 }

@@ -473,4 +473,176 @@ class RunExecutorTest
         await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(() -> assertThat(run.status()).isEqualTo(RunStatus.CANCELLED));
     }
+
+
+    /** The run's state as the run registry last persisted it. */
+    private static String persistedStatus(ReportStore aStore, String aRunId)
+    {
+        return aStore.loadAllRunRecords().records().stream().filter(r -> r.id().equals(aRunId))
+                .map(RunRecord::status).findFirst().orElse("<not persisted>");
+    }
+
+
+    /**
+     * A run whose cancellation was requested before a worker picked it up is cancelled without
+     * running, and the cancellation is persisted.
+     */
+    @Test
+    void aRunCancelledBeforeItStartsNeverRunsAndIsPersistedCancelled()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        CheckRunner runner = run ->
+        {
+            calls.incrementAndGet();
+            return emptyResult();
+        };
+        ReportStore store = tempReportStore();
+        executor = new RunExecutor(propsWithParallelism(1),
+                new RunRegistry(store, new CorejProperties()), runner, tempReportStore(),
+                unusedSessions(), new RunLogDebugCapture());
+        CheckRun run = newRun("r-pre");
+        run.requestCancel();
+
+        executor.submit(run);
+        executor.awaitTerminal(run, 5);
+
+        assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(calls).as("no work is done for a run cancelled before it started").hasValue(0);
+        assertThat(persistedStatus(store, "r-pre")).isEqualTo("CANCELLED");
+    }
+
+
+    /** A queued run pulled by a cancel request is persisted as cancelled: it never runs. */
+    @Test
+    void aQueuedRunPulledByACancelIsPersistedCancelled() throws InterruptedException
+    {
+        GatedRunner runner = new GatedRunner();
+        ReportStore store = tempReportStore();
+        executor = new RunExecutor(propsWithParallelism(1),
+                new RunRegistry(store, new CorejProperties()), runner, tempReportStore(),
+                unusedSessions(), new RunLogDebugCapture());
+        CheckRun first = newRun("r1");
+        CheckRun queued = newRun("r2");
+        executor.submit(first);
+        runner.awaitFirstStarted();
+        executor.submit(queued);
+
+        executor.requestCancel(queued);
+
+        assertThat(persistedStatus(store, "r2")).isEqualTo("CANCELLED");
+        runner.releaseAll();
+        executor.awaitTerminal(first, 5);
+    }
+
+
+    /**
+     * The engine aborting at a boundary ({@code CancelledException}) ends the run CANCELLED, not
+     * FAILED.
+     */
+    @Test
+    void anEngineCancellationEndsTheRunCancelled()
+    {
+        CheckRunner runner = run ->
+        {
+            throw new CancelledException("study validation cancelled");
+        };
+        executor = new RunExecutor(propsWithParallelism(1), tempRunRegistry(), runner,
+                tempReportStore(), unusedSessions(), new RunLogDebugCapture());
+        CheckRun run = newRun("r-abort");
+
+        executor.submit(run);
+        executor.awaitTerminal(run, 5);
+
+        assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(run.failureMessage()).isNull();
+    }
+
+
+    /**
+     * An Error ends the run FAILED with its message (or, without one, its class name) and its stack
+     * trace in the run log, rather than leaving the run RUNNING.
+     */
+    @Test
+    void anErrorFailsTheRunWithItsMessageOrItsClassName()
+    {
+        for (Error error : List.of(new LinkageError("planted linkage failure"),
+                new StackOverflowError()))
+        {
+            CheckRunner runner = run ->
+            {
+                throw error;
+            };
+            RunExecutor errors = new RunExecutor(propsWithParallelism(1), tempRunRegistry(), runner,
+                    tempReportStore(), unusedSessions(), new RunLogDebugCapture());
+            try
+            {
+                CheckRun run = newRun("r-error");
+                errors.submit(run);
+                errors.awaitTerminal(run, 5);
+
+                assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+                assertThat(run.failureMessage())
+                        .isEqualTo(error.getMessage() != null ? error.getMessage()
+                                : error.getClass().getSimpleName());
+                assertThat(run.logLines())
+                        .anyMatch(l -> l.startsWith("ERROR " + error.getClass().getName()));
+            }
+            finally
+            {
+                errors.shutdown();
+            }
+        }
+    }
+
+
+    /**
+     * A failure while the failure itself is being recorded still leaves the run terminal: the last
+     * guard marks it FAILED as terminated abnormally.
+     */
+    @Test
+    void aFailureWhileRecordingAFailureStillEndsTheRunFailed()
+    {
+        RuntimeException poisoned = new IllegalStateException("engine failure")
+        {
+
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public void printStackTrace(java.io.PrintWriter aWriter)
+            {
+                throw new AssertionError("planted: the stack trace cannot be rendered");
+            }
+        };
+        executor = new RunExecutor(propsWithParallelism(1), tempRunRegistry(),
+                new ThrowingRunner(poisoned), tempReportStore(), unusedSessions(),
+                new RunLogDebugCapture());
+        CheckRun run = newRun("r-poisoned");
+
+        executor.submit(run);
+        executor.awaitTerminal(run, 5);
+
+        assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(run.failureMessage()).isEqualTo("Run terminated abnormally");
+    }
+
+
+    /** A wait that is interrupted returns at once and keeps the thread's interrupt status. */
+    @Test
+    void anInterruptedWaitReturnsAndKeepsTheInterruptStatus() throws InterruptedException
+    {
+        GatedRunner runner = new GatedRunner();
+        executor = new RunExecutor(propsWithParallelism(1), tempRunRegistry(), runner,
+                tempReportStore(), unusedSessions(), new RunLogDebugCapture());
+        CheckRun run = newRun("r-wait");
+        executor.submit(run);
+        runner.awaitFirstStarted();
+
+        Thread.currentThread().interrupt();
+        executor.awaitTerminal(run, 5);
+
+        assertThat(Thread.interrupted()).as("the interrupt status is restored").isTrue();
+        assertThat(run.status()).isEqualTo(RunStatus.RUNNING);
+        runner.releaseAll();
+        executor.awaitTerminal(run, 5);
+    }
 }
