@@ -127,6 +127,74 @@ class RuleDefsAssemblerTest
     }
 
 
+    /**
+     * Null-valued properties are stripped at every depth: inside nested objects (the rule's
+     * {@code Core}) and inside the objects of an array (its {@code Authorities}).
+     */
+    @Test
+    void nullValuedFieldsAreStrippedAtEveryDepth()
+    {
+        Rule r = rule("CG0001", "base rule");
+        net.cumba.corej.core.model.Authority authority = new net.cumba.corej.core.model.Authority();
+        authority.setOrganization("CDISC");
+        r.setAuthorities(List.of(authority));
+
+        JsonNode source = MAPPER.readTree(RuleDefsAssembler.assemble(result(List.of(r), Map.of())))
+                .get("CG0001").get("source");
+
+        assertThat(source.get("Core").get("Id").asString()).isEqualTo("CG0001");
+        assertThat(source.get("Authorities").get(0).get("Organization").asString())
+                .isEqualTo("CDISC");
+        assertThat(nullValuedPaths(source, "")).as("null-valued properties left in the source")
+                .isEmpty();
+    }
+
+
+    private static List<String> nullValuedPaths(JsonNode aNode, String aPath)
+    {
+        List<String> found = new java.util.ArrayList<>();
+        if (aNode.isObject())
+        {
+            for (Map.Entry<String, JsonNode> e : aNode.properties())
+            {
+                String path = aPath + "/" + e.getKey();
+                if (e.getValue().isNull())
+                {
+                    found.add(path);
+                }
+                found.addAll(nullValuedPaths(e.getValue(), path));
+            }
+        }
+        else if (aNode.isArray())
+        {
+            for (int i = 0; i < aNode.size(); i++)
+            {
+                found.addAll(nullValuedPaths(aNode.get(i), aPath + "[" + i + "]"));
+            }
+        }
+        return found;
+    }
+
+
+    /**
+     * An expanded id that is itself a source rule keeps its own source: the base template is a
+     * fallback for an expanded entry that has none, never a replacement.
+     */
+    @Test
+    void anExpandedEntryWithItsOwnSourceKeepsIt()
+    {
+        Rule gen = rule("CG0001-AGE", "expanded for AGE");
+        String json = RuleDefsAssembler.assemble(
+                result(List.of(rule("CG0001", "base rule"), rule("CG0001-AGE", "its own source")),
+                        Map.of("CG0001-AGE", gen)));
+
+        JsonNode entry = MAPPER.readTree(json).get("CG0001-AGE");
+        assertThat(entry.get("source").get("Description").asString()).isEqualTo("its own source");
+        assertThat(entry.get("expanded").get("Description").asString())
+                .isEqualTo("expanded for AGE");
+    }
+
+
     @Test
     void emptyResultProducesEmptyObject()
     {
