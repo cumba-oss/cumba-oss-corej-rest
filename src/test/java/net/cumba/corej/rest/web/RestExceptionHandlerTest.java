@@ -40,4 +40,32 @@ class RestExceptionHandlerTest
         assertThat(HttpStatus.valueOf(p.getStatus())).isEqualTo(HttpStatus.INTERNAL_SERVER_ERROR);
         assertThat(p.getDetail()).isEqualTo("No XLSX report writer on the classpath");
     }
+
+
+    @Test
+    void aDownloadOverItsLimitIs413WithTheLimitAsDetail()
+    {
+        net.cumba.corej.rest.session.DownloadTooLargeException tooLarge = new net.cumba.corej.rest.session.DownloadTooLargeException(
+                20);
+        ProblemDetail p = new RestExceptionHandler().handlePayloadTooLarge(tooLarge);
+        assertThat(p.getStatus()).isEqualTo(413);
+        assertThat(p.getDetail()).isEqualTo(tooLarge.getMessage());
+    }
+
+
+    @Test
+    void aResponseStatusKeepsItsStatusAndGivesItsReasonOrElseItsMessage()
+    {
+        org.springframework.web.server.ResponseStatusException withReason = new org.springframework.web.server.ResponseStatusException(
+                HttpStatus.SERVICE_UNAVAILABLE, "store is format 99");
+        ProblemDetail p = new RestExceptionHandler().handleResponseStatus(withReason);
+        assertThat(p.getStatus()).isEqualTo(503);
+        assertThat(p.getDetail()).isEqualTo("store is format 99");
+
+        org.springframework.web.server.ResponseStatusException without = new org.springframework.web.server.ResponseStatusException(
+                HttpStatus.CONFLICT);
+        ProblemDetail q = new RestExceptionHandler().handleResponseStatus(without);
+        assertThat(q.getStatus()).isEqualTo(409);
+        assertThat(q.getDetail()).isEqualTo(without.getMessage()).isNotBlank();
+    }
 }

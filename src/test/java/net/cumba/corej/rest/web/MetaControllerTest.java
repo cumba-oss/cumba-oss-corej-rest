@@ -431,4 +431,26 @@ class MetaControllerTest
             }
         }
     }
+
+
+    /** A manifest that cannot be read lists no package; the endpoint does not fail. */
+    @Test
+    void anUnreadableManifestListsNoPackages() throws IOException
+    {
+        Files.writeString(rulesDir.resolve(RulePackageManifest.FILE_NAME), "{ not json");
+        System.setProperty("corej.rules.dir", rulesDir.toString());
+
+        assertThat(new MetaController().runOptions().packages()).isEmpty();
+    }
+
+
+    /** A package option never carries a null standards list, and keeps the one it is given. */
+    @Test
+    void aPackageOptionsStandardsAreNeverNull()
+    {
+        assertThat(new MetaController.PackageOption("p", "F", "s", "1", 0, null).standards())
+                .isEmpty();
+        assertThat(new MetaController.PackageOption("p", "F", "s", "1", 0, List.of("sdtmig/3-4"))
+                .standards()).containsExactly("sdtmig/3-4");
+    }
 }
