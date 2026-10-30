@@ -891,6 +891,171 @@ class SessionRegistryTest
         assertThat(registry.findName("nope")).isNull();
     }
 
+    // ------------------------------------------------------------------
+    // The manifest on disk follows every change
+    // ------------------------------------------------------------------
+
+
+    @Test
+    void deleteFileRewritesTheManifest(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        registry.addFile(session.id(), "a.csv", bytes("a"));
+        registry.addFile(session.id(), "b.csv", bytes("b"));
+        assertThat(manifestNames(tmp, session)).containsExactlyInAnyOrder("a.csv", "b.csv");
+
+        registry.deleteFile(session.id(), "a.csv");
+
+        assertThat(manifestNames(tmp, session)).containsExactly("b.csv");
+    }
+
+
+    @Test
+    void deleteAllFilesRewritesTheManifest(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        registry.addFile(session.id(), "a.csv", bytes("a"));
+
+        registry.deleteAllFiles(session.id());
+
+        assertThat(manifestNames(tmp, session)).isEmpty();
+    }
+
+
+    /** A reload that dropped a vanished file rewrites the manifest to agree with the disk. */
+    @Test
+    void aReloadThatDropsAVanishedFileRewritesTheManifest(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry first = newRegistry(withDir(tmp.toString()));
+        Session session = first.create();
+        first.addFile(session.id(), "keep.csv", bytes("a"));
+        first.addFile(session.id(), "gone.csv", bytes("b"));
+        Files.delete(session.directory().resolve("gone.csv"));
+
+        newRegistry(withDir(tmp.toString()));
+
+        assertThat(manifestNames(tmp, session)).containsExactly("keep.csv");
+    }
+
+
+    /**
+     * Only {@code *.session.json} files are read as manifests on reload: a staging directory or any
+     * other entry of the base directory is not a manifest that failed to load.
+     */
+    @Test
+    void aReloadReadsOnlyManifests(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry first = newRegistry(withDir(tmp.toString()));
+        Session session = first.create();
+        first.addFile(session.id(), "DM.csv", bytes("a"));
+        Files.writeString(tmp.resolve("notes.txt"), "not a manifest");
+
+        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
+                .getLogger(SessionRegistry.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try
+        {
+            SessionRegistry second = newRegistry(withDir(tmp.toString()));
+            assertThat(second.get(session.id()).files()).extracting(Session.FileEntry::filename)
+                    .containsExactly("DM.csv");
+        }
+        finally
+        {
+            logger.detachAppender(appender);
+        }
+        assertThat(appender.list).extracting(e -> e.getLevel().toString())
+                .as("a clean reload warns about nothing: %s", appender.list)
+                .doesNotContain("WARN", "ERROR");
+    }
+
+
+    /**
+     * A partial staging file that cannot be removed after a failed upload is reported beside the
+     * failure, as a suppressed exception, not instead of it.
+     */
+    @Test
+    void aStagingFileThatCannotBeRemovedIsReportedBesideTheUploadFailure(@TempDir Path tmp)
+        throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        IOException broken = new IOException("planted: the body broke off");
+        InputStream breaking = new InputStream()
+        {
+
+            @Override
+            public int read() throws IOException
+            {
+                return read(new byte[1], 0, 1);
+            }
+
+
+            @Override
+            public int read(byte[] aBuffer, int aOffset, int aLength) throws IOException
+            {
+                // The partial file is being written now; make it one the cleanup cannot delete.
+                try (Stream<Path> entries = Files.list(tmp))
+                {
+                    for (Path staging : entries.filter(p -> p.getFileName().toString()
+                            .startsWith(SessionRegistry.STAGING_PREFIX)).toList())
+                    {
+                        makeUndeletable(staging);
+                    }
+                }
+                throw broken;
+            }
+        };
+
+        try (breaking)
+        {
+            assertThatThrownBy(() -> registry.addFile(session.id(), "DM.csv", breaking))
+                    .isSameAs(broken);
+        }
+        assertThat(broken.getSuppressed()).singleElement()
+                .isInstanceOf(java.nio.file.DirectoryNotEmptyException.class);
+        assertThat(session.hasFile("DM.csv")).isFalse();
+    }
+
+
+    @Test
+    void filePathFindsTheNamedFileAmongSeveral(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        Session session = registry.create();
+        registry.addFile(session.id(), "a.csv", bytes("a"));
+        registry.addFile(session.id(), "b.csv", bytes("b"));
+
+        assertThat(registry.filePath(session.id(), "b.csv"))
+                .isEqualTo(session.directory().resolve("b.csv"));
+        assertThat(registry.filePath(session.id(), "a.csv"))
+                .isEqualTo(session.directory().resolve("a.csv"));
+    }
+
+
+    @Test
+    void aNameOfExactlyTheMaximumLengthIsAccepted(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        String longest = "x".repeat(SessionRegistry.MAX_NAME_LENGTH);
+        assertThat(registry.create(longest).name()).isEqualTo(longest);
+    }
+
+
+    @Test
+    void shutdownForgetsEverySession(@TempDir Path tmp) throws IOException
+    {
+        SessionRegistry registry = newRegistry(withDir(tmp.toString()));
+        registry.create();
+
+        registry.shutdown();
+
+        assertThat(registry.all()).isEmpty();
+    }
+
 
     /** Minimal {@link ObjectProvider} over a fixed set of guards (Spring not on the test path). */
     private static ObjectProvider<SessionRunGuard> provider(SessionRunGuard... guards)
