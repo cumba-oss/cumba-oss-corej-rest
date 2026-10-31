@@ -34,6 +34,14 @@ class CacheSeedInitializerTest
 {
 
     /**
+     * The repository every seeding configuration here names unless a test serves its own: a port
+     * nothing listens on. Seeding never reaches it - from-dir or from-api decides - but a flipped
+     * branch that falls through to the archive source then fails at once instead of downloading the
+     * real upstream archive (which made those mutants TIMED_OUT, not killed).
+     */
+    private static final String DEAD_FORGE = "http://127.0.0.1:1/forge/repo";
+
+    /**
      * ⚠ {@code CacheSeedInitializer} publishes the seeded store into {@code cdisc.metadata.store}
      * when nothing else configured one — a process-global side effect these tests must isolate and
      * restore, or they would leak a temp-file store into every later test in this JVM.
@@ -78,6 +86,7 @@ class CacheSeedInitializerTest
         CorejProperties props = new CorejProperties();
         CorejProperties.CacheSeed seed = props.getCacheSeed();
         seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
         seed.setFromDir(aFromDir.toString());
         seed.setTargetStore(aTargetStore.toString());
         seed.setRefresh(aRefresh);
@@ -161,6 +170,7 @@ class CacheSeedInitializerTest
         CorejProperties props = new CorejProperties();
         CorejProperties.CacheSeed seed = props.getCacheSeed();
         seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
         seed.setFromDir(pickleDir(root).toString());
         // A NUL byte is rejected by Path.of on every platform. Built explicitly rather than
         // embedded as a raw control character in the source, and asserted so the test cannot
@@ -191,6 +201,7 @@ class CacheSeedInitializerTest
         CorejProperties props = new CorejProperties();
         CorejProperties.CacheSeed seed = props.getCacheSeed();
         seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
         seed.setFromDir(root.resolve("nonexistent-source").toString());
         seed.setTargetStore(target.toString());
         new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
@@ -347,6 +358,7 @@ class CacheSeedInitializerTest
         CorejProperties props = new CorejProperties();
         CorejProperties.CacheSeed seed = props.getCacheSeed();
         seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
         seed.setFromApi(true);
         seed.setTargetStore(root.resolve("metadata-cache.zip").toString());
         CacheSeedInitializer initializer = new CacheSeedInitializer(props);
@@ -363,6 +375,7 @@ class CacheSeedInitializerTest
         CorejProperties props = new CorejProperties();
         CorejProperties.CacheSeed seed = props.getCacheSeed();
         seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
         seed.setFromApi(true);
         seed.setFromDir(pickleDir(root).toString());
         seed.setTargetStore(root.resolve("metadata-cache.zip").toString());
@@ -410,6 +423,7 @@ class CacheSeedInitializerTest
         {
             CorejProperties props = new CorejProperties();
             props.getCacheSeed().setEnabled(true);
+            props.getCacheSeed().setRepoUri(DEAD_FORGE);
             props.getCacheSeed().setFromApi(true);
             props.getCacheSeed().setFromDir(fromDir);
             props.getCacheSeed().setTargetStore(root.resolve("metadata-cache.zip").toString());
@@ -442,6 +456,7 @@ class CacheSeedInitializerTest
         System.setProperty(StoreMetadataProviderFactory.STORE_PROPERTY, configured.toString());
         CorejProperties props = new CorejProperties();
         props.getCacheSeed().setEnabled(true);
+        props.getCacheSeed().setRepoUri(DEAD_FORGE);
         props.getCacheSeed().setFromDir(pickleDir(root).toString());
 
         new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
@@ -465,6 +480,7 @@ class CacheSeedInitializerTest
         System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
         CorejProperties props = new CorejProperties();
         props.getCacheSeed().setEnabled(true);
+        props.getCacheSeed().setRepoUri(DEAD_FORGE);
         props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
         Path defaultStore = net.cumba.datatable.metadatacache.MetadataCacheLocator.defaultStore()
                 .toAbsolutePath();
