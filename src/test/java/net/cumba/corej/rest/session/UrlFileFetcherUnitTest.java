@@ -298,6 +298,8 @@ class UrlFileFetcherUnitTest
             Session.FileEntry entry = new UrlFileFetcher(byteByByte, 7, bound, bound, bound)
                     .fetch(fits.id(), base + "/dm.xpt", null).entry();
             assertThat(entry.size()).isEqualTo(7L);
+            assertThat(java.nio.file.Files.readString(byteByByte.filePath(fits.id(), "dm.xpt")))
+                    .as("every byte read one at a time is the body's").isEqualTo("dm-data");
 
             Session over = byteByByte.create();
             UrlFileFetcher capped = new UrlFileFetcher(byteByByte, 6, bound, bound, bound);
