@@ -486,14 +486,14 @@ class CacheSeedInitializerTest
         props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
         Path defaultStore = net.cumba.datatable.metadatacache.MetadataCacheLocator.defaultStore()
                 .toAbsolutePath();
+        // No test seeds the default store of the redirected home, so it is not there yet:
+        // the line names the chosen target as the one being seeded.
+        assertFalse(Files.exists(defaultStore), defaultStore + " exists before the run");
         try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
                 ch.qos.logback.classic.Level.TRACE))
         {
             new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
 
-            // No test seeds the default store of the redirected home, so it is not there yet:
-            // the line names the chosen target as the one being seeded.
-            assertFalse(Files.exists(defaultStore), defaultStore + " exists before the run");
             List<String> info = log.messagesAt(ch.qos.logback.classic.Level.INFO);
             assertTrue(
                     info.stream().anyMatch(
