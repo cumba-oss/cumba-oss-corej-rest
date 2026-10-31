@@ -7,7 +7,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -228,12 +227,6 @@ public final class Session
     Object lifecycleLock()
     {
         return lifecycle;
-    }
-
-
-    Map<String, FileEntry> fileMap()
-    {
-        return files;
     }
 
     /**
