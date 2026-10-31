@@ -491,11 +491,13 @@ class CacheSeedInitializerTest
         {
             new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
 
-            // Seeded or found already there: either way the line names the chosen target.
+            // No test seeds the default store of the redirected home, so it is not there yet:
+            // the line names the chosen target as the one being seeded.
+            assertFalse(Files.exists(defaultStore), defaultStore + " exists before the run");
             List<String> info = log.messagesAt(ch.qos.logback.classic.Level.INFO);
-            assertTrue(info.stream().anyMatch(
-                    m -> m.startsWith("Seeding metadata store at " + defaultStore + " ") || m
-                            .startsWith("Metadata store at " + defaultStore + " already exists")),
+            assertTrue(
+                    info.stream().anyMatch(
+                            m -> m.startsWith("Seeding metadata store at " + defaultStore + " ")),
                     info::toString);
         }
     }
