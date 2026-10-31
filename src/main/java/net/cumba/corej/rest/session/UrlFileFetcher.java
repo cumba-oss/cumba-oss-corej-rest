@@ -573,7 +573,8 @@ public final class UrlFileFetcher
         @Override
         public int read() throws IOException
         {
-            return read(one, 0, 1) == -1 ? -1 : one[0] & 0xFF;
+            // a blocking read of one byte answers that byte or the end of the stream
+            return read(one, 0, 1) == 1 ? one[0] & 0xFF : -1;
         }
 
 
