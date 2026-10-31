@@ -210,6 +210,8 @@ class RunExecutorTest
 
         executor.requestCancel(run2);
         assertThat(run2.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(run2.future()).isNotNull();
+        assertThat(run2.future().isCancelled()).as("the queued task is pulled").isTrue();
 
         runner.releaseAll();
         executor.awaitTerminal(run1, 5);
@@ -472,6 +474,112 @@ class RunExecutorTest
         runner.releaseAll();
         await().atMost(Duration.ofSeconds(5))
                 .untilAsserted(() -> assertThat(run.status()).isEqualTo(RunStatus.CANCELLED));
+    }
+
+
+    /**
+     * A3-1: a cancel that reaches a running run only sets its flag. The run stays RUNNING, so its
+     * session stays guarded as in flight, until the engine reaches its next cancellation check and
+     * ends it CANCELLED, with no report.
+     */
+    @Test
+    void cancellingARunningRunKeepsItRunningUntilTheBoundary() throws InterruptedException
+    {
+        GatedRunner runner = new GatedRunner();
+        ReportStore store = tempReportStore();
+        RunRegistry registry = new RunRegistry(store, new CorejProperties());
+        executor = new RunExecutor(propsWithParallelism(1), registry, runner, store,
+                unusedSessions(), new RunLogDebugCapture());
+        CheckRun run = newRun("r-running");
+        executor.submit(run);
+        runner.awaitFirstStarted();
+
+        executor.requestCancel(run);
+        assertThat(run.status()).as("a running run is not marked by the cancel")
+                .isEqualTo(RunStatus.RUNNING);
+        assertThat(registry.hasInFlightRuns("s1")).isTrue();
+        assertThat(run.future()).isNotNull();
+        assertThat(run.future().isCancelled()).isFalse();
+
+        runner.releaseAll();
+        executor.awaitTerminal(run, 10);
+        assertThat(run.future().isDone()).isTrue();
+        assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(store.hasReport(run.id())).isFalse();
+        assertThat(persistedStatus(store, run.id())).isEqualTo("CANCELLED");
+    }
+
+
+    /**
+     * A3-1b, RL-P1: a cancel that arrives after the engine's last cancellation check does not stop
+     * the run; it ends SUCCEEDED with its report.
+     */
+    @Test
+    void aCancelAfterTheLastBoundaryEndsSucceededWithItsReport() throws InterruptedException
+    {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CheckRunner flagBlind = run ->
+        {
+            started.countDown();
+            try
+            {
+                if (!release.await(5, TimeUnit.SECONDS))
+                {
+                    throw new IllegalStateException("runner not released in time");
+                }
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return emptyResult();
+        };
+        ReportStore store = tempReportStore();
+        executor = new RunExecutor(propsWithParallelism(1),
+                new RunRegistry(store, new CorejProperties()), flagBlind, store, unusedSessions(),
+                new RunLogDebugCapture());
+        CheckRun run = newRun("r-late");
+        executor.submit(run);
+        assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+        executor.requestCancel(run);
+        release.countDown();
+        executor.awaitTerminal(run, 10);
+
+        assertThat(run.future()).isNotNull();
+        assertThat(run.future().isDone()).isTrue();
+        assertThat(run.status()).isEqualTo(RunStatus.SUCCEEDED);
+        assertThat(store.hasReport(run.id())).isTrue();
+    }
+
+
+    /**
+     * A run that went CANCELLED between the worker's flag check and its start (the flag is not set
+     * here, so the decisive read is the start's own refusal) never runs.
+     */
+    @Test
+    void aRunCancelledBetweenTheFlagCheckAndTheStartNeverRuns()
+    {
+        AtomicInteger calls = new AtomicInteger();
+        CheckRunner runner = run ->
+        {
+            calls.incrementAndGet();
+            return emptyResult();
+        };
+        ReportStore store = tempReportStore();
+        executor = new RunExecutor(propsWithParallelism(1),
+                new RunRegistry(store, new CorejProperties()), runner, store, unusedSessions(),
+                new RunLogDebugCapture());
+        CheckRun run = newRun("r-between");
+        run.markCancelled();
+
+        executor.submit(run);
+        executor.awaitTerminal(run, 5);
+
+        assertThat(calls).as("a run cancelled before its start is never run").hasValue(0);
+        assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
     }
 
 

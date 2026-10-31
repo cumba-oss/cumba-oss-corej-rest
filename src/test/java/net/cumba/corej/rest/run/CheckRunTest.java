@@ -82,6 +82,56 @@ class CheckRunTest
 
 
     @Test
+    void markRunningReportsWhetherItStarted()
+    {
+        CheckRun run = newRun();
+        assertThat(run.markRunning()).isTrue();
+        assertThat(run.status()).isEqualTo(RunStatus.RUNNING);
+        var startedAt = run.startedAt();
+        assertThat(startedAt).isNotNull();
+
+        assertThat(run.markRunning()).as("a second start is refused").isFalse();
+        assertThat(run.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(run.startedAt()).isSameAs(startedAt);
+    }
+
+
+    @Test
+    void markRunningRefusesACancelledRun()
+    {
+        CheckRun run = newRun();
+        assertThat(run.cancelIfPending()).isTrue();
+
+        assertThat(run.markRunning()).isFalse();
+        assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(run.startedAt()).isNull();
+    }
+
+
+    @Test
+    void cancelIfPendingMovesOnlyAPendingRun()
+    {
+        CheckRun pending = newRun();
+        assertThat(pending.cancelIfPending()).isTrue();
+        assertThat(pending.status()).isEqualTo(RunStatus.CANCELLED);
+        assertThat(pending.finishedAt()).isNotNull();
+        assertThat(pending.isCancelRequested()).as("the flag is not touched").isFalse();
+
+        CheckRun running = newRun();
+        running.markRunning();
+        assertThat(running.cancelIfPending()).isFalse();
+        assertThat(running.status()).isEqualTo(RunStatus.RUNNING);
+        assertThat(running.finishedAt()).isNull();
+
+        CheckRun succeeded = newRun();
+        succeeded.markRunning();
+        succeeded.markSucceeded(null);
+        assertThat(succeeded.cancelIfPending()).isFalse();
+        assertThat(succeeded.status()).isEqualTo(RunStatus.SUCCEEDED);
+    }
+
+
+    @Test
     void progressCountersUpdate()
     {
         CheckRun run = newRun();

@@ -336,18 +336,25 @@ public final class CheckRun
 
 
     /**
-     * Transitions {@code PENDING} to {@code RUNNING} and records the start time; a no-op in any
-     * other state, so a run cancelled while queued stays cancelled.
+     * Transitions {@code PENDING} to {@code RUNNING} and records the start time; changes nothing in
+     * any other state, so a run cancelled while queued stays cancelled. With
+     * {@link #cancelIfPending()} it is one of the two halves of the pending race: the status lock
+     * lets exactly one of them move a {@code PENDING} run.
+     *
+     * @return {@code true} when the run started; {@code false}: the run was cancelled before it
+     *         started — the caller must not run it
      */
-    public void markRunning()
+    public boolean markRunning()
     {
         synchronized (statusLock)
         {
-            if (status == RunStatus.PENDING)
+            if (status != RunStatus.PENDING)
             {
-                status = RunStatus.RUNNING;
-                startedAt = Instant.now();
+                return false;
             }
+            status = RunStatus.RUNNING;
+            startedAt = Instant.now();
+            return true;
         }
     }
 
@@ -392,6 +399,29 @@ public final class CheckRun
                 status = RunStatus.FAILED;
                 finishedAt = Instant.now();
             }
+        }
+    }
+
+
+    /**
+     * Transitions a {@code PENDING} run to {@code CANCELLED} and records the finish time; changes
+     * nothing in any other state and never touches the cancellation flag. With
+     * {@link #markRunning()} it is one of the two halves of the pending race: the status lock lets
+     * exactly one of them move a {@code PENDING} run.
+     *
+     * @return whether the run moved to {@code CANCELLED}
+     */
+    public boolean cancelIfPending()
+    {
+        synchronized (statusLock)
+        {
+            if (status != RunStatus.PENDING)
+            {
+                return false;
+            }
+            status = RunStatus.CANCELLED;
+            finishedAt = Instant.now();
+            return true;
         }
     }
 

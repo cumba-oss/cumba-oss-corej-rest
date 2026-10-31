@@ -1,8 +1,11 @@
 package net.cumba.corej.rest.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Iterator;
 import java.util.List;
@@ -224,6 +227,67 @@ class SessionDeleteRaceTest
         finally
         {
             runner.release.countDown();
+            var shutdown = RunExecutor.class.getDeclaredMethod("shutdown");
+            shutdown.setAccessible(true);
+            shutdown.invoke(executor);
+        }
+    }
+
+
+    /**
+     * A3-1: a cancel that reaches a running run only flags it; the run stays in flight until the
+     * engine stops, so the session's files stay guarded against deletion all that time. Today's
+     * defect marked the run CANCELLED at once and freed the files while the engine still read them.
+     */
+    @Test
+    void aCancelledRunThatIsStillRunningKeepsItsSessionBusy() throws Exception
+    {
+        CorejProperties props = new CorejProperties();
+        props.getSessions().setDir(tmp.resolve("sessions").toString());
+        props.getReports().setDir(tmp.resolve("reports").toString());
+        ReportStore reports = new ReportStore(props);
+        init(reports);
+        RunRegistry runs = new RunRegistry(reports, props);
+        SessionRegistry sessions = new SessionRegistry(props, provider(runs));
+        init(sessions);
+        CountDownLatch started = new CountDownLatch(1);
+        HeldRunner held = new HeldRunner();
+        CheckRunner runner = aRun ->
+        {
+            started.countDown();
+            return held.run(aRun); // flag-blind: it ends SUCCEEDED once released
+        };
+        RunExecutor executor = new RunExecutor(props, runs, runner, reports, sessions,
+                new RunLogDebugCapture());
+        Session session = sessions.create();
+        sessions.addFile(session.id(), "DM.csv",
+                new ByteArrayInputStream("x".getBytes(StandardCharsets.UTF_8)));
+        CheckRunRequest request = JsonMapper.builder().build()
+                .readValue("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"]}", CheckRunRequest.class);
+        CheckRun run = new CheckRun("r-busy", session.id(), request);
+        try
+        {
+            executor.submit(run);
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+
+            executor.requestCancel(run);
+            assertThatThrownBy(() -> sessions.deleteFile(session.id(), "DM.csv"))
+                    .isInstanceOf(SessionBusyException.class);
+            assertThatThrownBy(() -> sessions.deleteAllFiles(session.id()))
+                    .isInstanceOf(SessionBusyException.class);
+            assertThatThrownBy(() -> sessions.delete(session.id()))
+                    .isInstanceOf(SessionBusyException.class);
+
+            held.release.countDown();
+            executor.awaitTerminal(run, 10);
+            assertThat(run.status().isTerminal()).isTrue();
+            sessions.delete(session.id());
+            assertThatThrownBy(() -> sessions.get(session.id()))
+                    .isInstanceOf(SessionNotFoundException.class);
+        }
+        finally
+        {
+            held.release.countDown();
             var shutdown = RunExecutor.class.getDeclaredMethod("shutdown");
             shutdown.setAccessible(true);
             shutdown.invoke(executor);

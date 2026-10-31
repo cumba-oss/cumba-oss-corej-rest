@@ -134,7 +134,11 @@ public class RunExecutor
             registry.persist(run);
             return;
         }
-        run.markRunning();
+        if (!run.markRunning())
+        {
+            // cancelled while pending: whoever cancelled it persisted CANCELLED
+            return;
+        }
         registry.persist(run);
         StudyValidationResult result = null;
         // Capture the engine's log output for this run into the run's log. This run-worker thread
@@ -316,16 +320,21 @@ public class RunExecutor
     /**
      * Request cancellation. A queued run is pulled before it starts (and transitioned to
      * {@code CANCELLED} here); a running run has its flag set and aborts cleanly at the next
-     * rule/dataset boundary. A no-op on a terminal run.
+     * rule/dataset boundary. A no-op on a terminal run. Never marks a running run: its in-flight
+     * state keeps the session's files guarded until the engine stops. A cancel that arrives after
+     * the engine's last cancellation check does not stop the run: it ends SUCCEEDED with its
+     * report.
      */
     public void requestCancel(CheckRun run)
     {
         run.requestCancel();
-        Future<?> future = run.future();
-        if (future != null && future.cancel(false))
+        if (run.cancelIfPending())
         {
-            // cancel(false) succeeds only while the task is still queued — it will never run.
-            run.markCancelled();
+            Future<?> future = run.future();
+            if (future != null)
+            {
+                future.cancel(false);
+            }
             registry.persist(run);
         }
     }
