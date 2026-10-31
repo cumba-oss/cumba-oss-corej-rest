@@ -252,6 +252,67 @@ class UrlFileFetcherUnitTest
 
 
     /**
+     * A reader that takes the body one byte at a time ({@code read()}) meets the same cap as a
+     * block read: the 7-byte body fits a cap of 7 and is refused by a cap of 6.
+     */
+    @Test
+    void aSingleByteReaderMeetsTheSameCapAsABlockRead() throws IOException
+    {
+        CorejProperties props = new CorejProperties();
+        props.getSessions().setDir(staging.toString());
+        SessionRegistry byteByByte = new SessionRegistry(props,
+                new StaticListableBeanFactory().getBeanProvider(SessionRunGuard.class))
+        {
+
+            @Override
+            public Session.FileEntry addFile(String aSessionId, String aName,
+                    java.io.InputStream aContent)
+                throws IOException
+            {
+                return super.addFile(aSessionId, aName, new java.io.FilterInputStream(aContent)
+                {
+
+                    @Override
+                    public int read(byte[] aBuffer, int aOffset, int aLength) throws IOException
+                    {
+                        if (aLength == 0)
+                        {
+                            return 0;
+                        }
+                        int b = in.read();
+                        if (b < 0)
+                        {
+                            return -1;
+                        }
+                        aBuffer[aOffset] = (byte) b;
+                        return 1;
+                    }
+                });
+            }
+        };
+        byteByByte.init();
+        Duration bound = Duration.ofSeconds(2);
+        try
+        {
+            Session fits = byteByByte.create();
+            Session.FileEntry entry = new UrlFileFetcher(byteByByte, 7, bound, bound, bound)
+                    .fetch(fits.id(), base + "/dm.xpt", null).entry();
+            assertThat(entry.size()).isEqualTo(7L);
+
+            Session over = byteByByte.create();
+            UrlFileFetcher capped = new UrlFileFetcher(byteByByte, 6, bound, bound, bound);
+            assertThatThrownBy(() -> capped.fetch(over.id(), base + "/dm.xpt", null))
+                    .isInstanceOf(DownloadTooLargeException.class);
+            assertThat(over.hasFile("dm.xpt")).isFalse();
+        }
+        finally
+        {
+            byteByByte.shutdown();
+        }
+    }
+
+
+    /**
      * A byte read moves the stall bound: a byte at 3 s on a 5 s stall bound means a check at 6 s
      * finds the body alive. The clock is fake and the check runs right after the first read.
      */

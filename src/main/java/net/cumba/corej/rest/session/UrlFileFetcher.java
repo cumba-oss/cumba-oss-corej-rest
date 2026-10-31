@@ -555,6 +555,8 @@ public final class UrlFileFetcher
 
         private final Watchdog watchdog;
 
+        private final byte[] one = new byte[1];
+
         private long count;
 
         LimitedInputStream(InputStream in, long limit, Watchdog watchdog)
@@ -565,19 +567,13 @@ public final class UrlFileFetcher
         }
 
 
+        /**
+         * One byte through {@link #read(byte[], int, int)}, which keeps the tally and the bounds.
+         */
         @Override
         public int read() throws IOException
         {
-            int b = super.read();
-            if (b != -1)
-            {
-                tally(1);
-            }
-            else
-            {
-                watchdog.cancel();
-            }
-            return b;
+            return read(one, 0, 1) == -1 ? -1 : one[0] & 0xFF;
         }
 
 
