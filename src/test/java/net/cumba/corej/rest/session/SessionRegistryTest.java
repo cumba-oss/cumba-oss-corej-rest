@@ -16,6 +16,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import net.cumba.corej.rest.LogbackCapture;
 import net.cumba.corej.rest.config.CorejProperties;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -952,23 +953,17 @@ class SessionRegistryTest
         first.addFile(session.id(), "DM.csv", bytes("a"));
         Files.writeString(tmp.resolve("notes.txt"), "not a manifest");
 
-        ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
-                .getLogger(SessionRegistry.class);
-        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
-        appender.start();
-        logger.addAppender(appender);
-        try
+        List<ch.qos.logback.classic.spi.ILoggingEvent> events;
+        try (LogbackCapture log = new LogbackCapture(SessionRegistry.class,
+                ch.qos.logback.classic.Level.TRACE))
         {
             SessionRegistry second = newRegistry(withDir(tmp.toString()));
             assertThat(second.get(session.id()).files()).extracting(Session.FileEntry::filename)
                     .containsExactly("DM.csv");
+            events = log.events();
         }
-        finally
-        {
-            logger.detachAppender(appender);
-        }
-        assertThat(appender.list).extracting(e -> e.getLevel().toString())
-                .as("a clean reload warns about nothing: %s", appender.list)
+        assertThat(events).extracting(e -> e.getLevel().toString())
+                .as("a clean reload warns about nothing: %s", events)
                 .doesNotContain("WARN", "ERROR");
     }
 

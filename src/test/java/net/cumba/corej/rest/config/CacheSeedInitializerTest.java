@@ -16,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import net.cumba.corej.core.metadata.store.MetadataStore;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
+import net.cumba.corej.rest.LogbackCapture;
 import net.razorvine.pickle.Pickler;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -427,7 +428,8 @@ class CacheSeedInitializerTest
             props.getCacheSeed().setFromApi(true);
             props.getCacheSeed().setFromDir(fromDir);
             props.getCacheSeed().setTargetStore(root.resolve("metadata-cache.zip").toString());
-            try (LogCapture log = new LogCapture())
+            try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                    ch.qos.logback.classic.Level.TRACE))
             {
                 new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
 
@@ -484,7 +486,8 @@ class CacheSeedInitializerTest
         props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
         Path defaultStore = net.cumba.datatable.metadatacache.MetadataCacheLocator.defaultStore()
                 .toAbsolutePath();
-        try (LogCapture log = new LogCapture())
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
         {
             new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
 
@@ -570,40 +573,6 @@ class CacheSeedInitializerTest
         return bytes.toByteArray();
     }
 
-    /** The messages {@link CacheSeedInitializer} logs while this capture is open. */
-    private static final class LogCapture implements AutoCloseable
-    {
-
-        private final ch.qos.logback.classic.Logger logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory
-                .getLogger(CacheSeedInitializer.class);
-
-        private final ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender = new ch.qos.logback.core.read.ListAppender<>();
-
-        private final ch.qos.logback.classic.Level previous = logger.getLevel();
-
-        LogCapture()
-        {
-            appender.start();
-            logger.addAppender(appender);
-            logger.setLevel(ch.qos.logback.classic.Level.TRACE);
-        }
-
-
-        List<String> messagesAt(ch.qos.logback.classic.Level aLevel)
-        {
-            return appender.list.stream().filter(e -> e.getLevel().equals(aLevel))
-                    .map(ch.qos.logback.classic.spi.ILoggingEvent::getFormattedMessage).toList();
-        }
-
-
-        @Override
-        public void close()
-        {
-            logger.detachAppender(appender);
-            logger.setLevel(previous);
-            appender.stop();
-        }
-    }
 
     @Test
     void defaultsLeaveSeedingDisabled()
