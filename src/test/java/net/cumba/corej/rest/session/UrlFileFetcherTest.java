@@ -380,6 +380,14 @@ class UrlFileFetcherTest
                 fetch.awaitBlocked();
                 clock.addAndGet(aStep.toNanos());
                 next.run();
+                if (scheduler.tasks.isEmpty())
+                {
+                    // A check re-arms synchronously, inside run(); one that did not has expired
+                    // the download. Waiting for a further check would wait out nextCheck's bound
+                    // when the expiry failed to end the fetch - the wait that made a watchdog
+                    // which never closes the body TIMED_OUT instead of killed.
+                    break;
+                }
             }
         }
         return fetch.failure();
@@ -449,7 +457,10 @@ class UrlFileFetcherTest
 
         Throwable failure() throws InterruptedException
         {
-            assertThatThrownBy(() -> task.get(10, TimeUnit.SECONDS))
+            // The check that ends a fetch runs synchronously in the test, so the fetch is done or
+            // failing at once; the bound only absorbs scheduling, and stays inside Pitest's
+            // timeout.
+            assertThatThrownBy(() -> task.get(2, TimeUnit.SECONDS))
                     .isInstanceOf(ExecutionException.class);
             try
             {
