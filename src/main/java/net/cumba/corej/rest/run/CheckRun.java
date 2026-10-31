@@ -13,9 +13,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * Mutable state of a single check run: identity, the request that drives it, lifecycle status,
  * progress counters, cancellation flag, the executor {@link Future}, timestamps, and (on success)
- * the engine result. Thread-safe — status transitions are synchronized and the live counters are
- * atomic, since progress is fed from validator worker threads while a status request reads on
- * another.
+ * the engine result's finding count. Thread-safe — status transitions are synchronized and the live
+ * counters are atomic, since progress is fed from validator worker threads while a status request
+ * reads on another.
  */
 public final class CheckRun
 {
@@ -71,12 +71,10 @@ public final class CheckRun
 
     private volatile @Nullable String failureMessage;
 
-    private volatile @Nullable StudyValidationResult result;
-
     /**
-     * Authoritative finding count, captured on {@code SUCCEEDED} from the engine result and kept
-     * independently of {@link #result} so a run rebuilt from disk (whose result is gone) can still
-     * report it.
+     * Authoritative finding count, captured on {@code SUCCEEDED} from the engine result; the result
+     * itself is not kept, so a finished run does not pin it in memory, and a run rebuilt from disk
+     * reports the count the same way.
      */
     private volatile @Nullable Integer findingCount;
 
@@ -110,8 +108,8 @@ public final class CheckRun
     /**
      * Rebuild a run from its persisted {@link RunRecord} (e.g. after a service restart). Restores
      * identity, status and timestamps directly; the transient runtime fields (future, cancellation
-     * flag) start at their defaults, and {@link #result} stays {@code null} (the report artifacts
-     * are served from disk, and {@link #findingCount()} carries the count).
+     * flag) start at their defaults; the report artifacts are served from disk, and
+     * {@link #findingCount()} carries the count.
      */
     public static CheckRun restore(RunRecord record)
     {
@@ -177,15 +175,9 @@ public final class CheckRun
     }
 
 
-    public @Nullable StudyValidationResult result()
-    {
-        return result;
-    }
-
-
     /**
      * Authoritative finding count once the run has {@code SUCCEEDED}, else {@code null}. Survives a
-     * restore from disk (unlike {@link #result()}).
+     * restore from disk.
      */
     public @Nullable Integer findingCount()
     {
@@ -360,12 +352,11 @@ public final class CheckRun
 
 
     /**
-     * Transitions to {@code SUCCEEDED} from any non-terminal state, keeping the engine result and
-     * taking the authoritative {@link #findingCount()} from it; a no-op once the run is terminal.
+     * Transitions to {@code SUCCEEDED} from any non-terminal state, taking the authoritative
+     * {@link #findingCount()} from the engine result; a no-op once the run is terminal.
      *
      * @param result
-     *            the engine result; {@code null} leaves both the result and the finding count
-     *            {@code null}
+     *            the engine result; {@code null} leaves the finding count {@code null}
      */
     public void markSucceeded(@Nullable StudyValidationResult result)
     {
@@ -373,7 +364,6 @@ public final class CheckRun
         {
             if (!status.isTerminal())
             {
-                this.result = result;
                 this.findingCount = result == null ? null : result.findingCount();
                 status = RunStatus.SUCCEEDED;
                 finishedAt = Instant.now();
