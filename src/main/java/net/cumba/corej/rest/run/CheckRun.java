@@ -340,13 +340,13 @@ public final class CheckRun
     {
         synchronized (statusLock)
         {
-            if (status != RunStatus.PENDING)
+            boolean pending = status == RunStatus.PENDING;
+            if (pending)
             {
-                return false;
+                status = RunStatus.RUNNING;
+                startedAt = Instant.now();
             }
-            status = RunStatus.RUNNING;
-            startedAt = Instant.now();
-            return true;
+            return pending;
         }
     }
 
@@ -405,13 +405,13 @@ public final class CheckRun
     {
         synchronized (statusLock)
         {
-            if (status != RunStatus.PENDING)
+            boolean pending = status == RunStatus.PENDING;
+            if (pending)
             {
-                return false;
+                status = RunStatus.CANCELLED;
+                finishedAt = Instant.now();
             }
-            status = RunStatus.CANCELLED;
-            finishedAt = Instant.now();
-            return true;
+            return pending;
         }
     }
 
