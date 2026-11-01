@@ -707,11 +707,16 @@ public class CheckController
      * @throws net.cumba.corej.rest.run.RunNotFoundException
      *             unknown run (404)
      * @throws RunConflictException
-     *             the run is still {@code PENDING} or {@code RUNNING} (409)
+     *             the run is still {@code PENDING} or {@code RUNNING} (409); a cancelled running
+     *             run stays {@code RUNNING} until the engine's next cancellation check, so a client
+     *             cancels and waits for a terminal status before it deletes
      */
     @DeleteMapping("/api/checks/{id}")
     @Operation(summary = "Delete a check run and its report",
-            description = "Rejected (409) while the run is PENDING or RUNNING — cancel it first.")
+            description = "Rejected (409) while the run is PENDING or RUNNING — cancel it and wait"
+                    + " for a terminal status (GET /api/checks/{id}/status?waitSeconds=…): a"
+                    + " cancelled running run stays RUNNING until the engine's next cancellation"
+                    + " check.")
     @ApiResponses(
     {
             @ApiResponse(responseCode = "204", description = "Run deleted"),
@@ -721,14 +726,7 @@ public class CheckController
     })
     public ResponseEntity<Void> delete(@PathVariable("id") String runId)
     {
-        CheckRun run = runs.get(runId);
-        if (run.status().isInFlight())
-        {
-            throw new RunConflictException(
-                    "run " + runId + " is " + run.status() + "; cancel it before deleting");
-        }
-        runs.remove(run.id());
-        reports.delete(run.id());
+        runs.delete(runs.get(runId));
         return ResponseEntity.noContent().build();
     }
 }

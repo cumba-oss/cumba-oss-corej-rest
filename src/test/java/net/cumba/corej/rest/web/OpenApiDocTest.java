@@ -100,6 +100,24 @@ class OpenApiDocTest
     }
 
 
+    /**
+     * {@code DELETE /api/checks/{id}} answers 409 while the run is in flight, and a cancelled
+     * running run stays {@code RUNNING} until the engine's next cancellation check: the published
+     * description tells a client to wait for a terminal status, not merely to cancel first. The
+     * SPA's snapshot ({@code cumba-corej-web}) mirrors this text by hand.
+     */
+    @Test
+    void deleteRunTellsTheClientToWaitForATerminalStatus() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/checks/{id}'].delete.description")
+                        .value("Rejected (409) while the run is PENDING or RUNNING — cancel it and"
+                                + " wait for a terminal status (GET /api/checks/{id}/status?waitSeconds=…):"
+                                + " a cancelled running run stays RUNNING until the engine's next"
+                                + " cancellation check."));
+    }
+
+
     @Test
     void swaggerUiRedirects() throws Exception
     {

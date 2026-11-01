@@ -205,7 +205,9 @@ public class RunExecutor
             // exited (including a re-thrown Error). The run reached RUNNING, so also emit the
             // execution log for every terminal outcome (SUCCEEDED / FAILED /
             // CANCELLED-after-start).
-            // A persist/log failure must not change run status.
+            // A persist/log failure must not change run status. A run a client deleted after its
+            // terminal status was set stays deleted: both writes are then skipped
+            // (CheckRun#writeUnlessDeleted), so neither its record nor its log comes back.
             registry.persist(run);
             persistLogQuietly(run, result);
         }
@@ -275,18 +277,25 @@ public class RunExecutor
     }
 
 
+    /**
+     * Persist the run's execution log; skipped once the run has been deleted (as its record is,
+     * {@link RunRegistry#persist}), so a deleted run leaves no log behind.
+     */
     private void persistLogQuietly(CheckRun run, @Nullable StudyValidationResult result)
     {
-        try
+        run.writeUnlessDeleted(() ->
         {
-            Session session = sessions.get(run.sessionId());
-            RunLog log = RunLogAssembler.assemble(run, session, result);
-            reportStore.persistLog(run.id(), log);
-        }
-        catch (Exception e)
-        {
-            LOG.warn("Failed to persist execution log for run {}", run.id(), e);
-        }
+            try
+            {
+                Session session = sessions.get(run.sessionId());
+                RunLog log = RunLogAssembler.assemble(run, session, result);
+                reportStore.persistLog(run.id(), log);
+            }
+            catch (Exception e)
+            {
+                LOG.warn("Failed to persist execution log for run {}", run.id(), e);
+            }
+        });
     }
 
 

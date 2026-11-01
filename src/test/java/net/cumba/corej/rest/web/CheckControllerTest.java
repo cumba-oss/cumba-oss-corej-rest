@@ -144,4 +144,40 @@ class CheckControllerTest
         assertThat(answer.getBody()).isNotNull();
         assertThat(answer.getBody().get("source").get("Description").asString()).isEqualTo("base");
     }
+
+
+    /**
+     * A run in flight is not deleted, and the refusal names the way out: cancel, then delete once
+     * the run is terminal. "Cancel it first" alone is advice a client follows straight into the
+     * next 409, because a cancelled running run stays {@code RUNNING} until the engine's next
+     * cancellation check.
+     */
+    @Test
+    void deletingARunInFlightNamesCancelThenRetryOnceTerminal()
+    {
+        registered("r-busy", "RUNNING");
+
+        assertThatThrownBy(() -> controller.delete("r-busy"))
+                .isInstanceOf(RunConflictException.class)
+                .hasMessage("run r-busy is RUNNING; cancel it and retry once it is terminal");
+        assertThat(runs.get("r-busy").status().name()).as("the run is kept").isEqualTo("RUNNING");
+    }
+
+
+    /**
+     * A cancelled run that is still running is refused with what the client cannot see from the
+     * status alone: the cancel has been taken, the run ends at the engine's next check, and the
+     * delete is to be retried once the run is terminal.
+     */
+    @Test
+    void deletingACancelledRunStillRunningSaysItEndsAtTheNextCheck()
+    {
+        registered("r-cancelled", "RUNNING");
+        assertThat(controller.cancel("r-cancelled").getStatusCode()).isEqualTo(HttpStatus.ACCEPTED);
+
+        assertThatThrownBy(() -> controller.delete("r-cancelled"))
+                .isInstanceOf(RunConflictException.class)
+                .hasMessage("run r-cancelled is RUNNING; cancellation requested; the run ends at"
+                        + " the engine's next check — retry once it is terminal");
+    }
 }

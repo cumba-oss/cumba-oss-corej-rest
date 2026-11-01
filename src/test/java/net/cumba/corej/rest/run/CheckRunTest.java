@@ -167,4 +167,24 @@ class CheckRunTest
         assertThat(run.rulesExecuted()).isEqualTo(120);
         assertThat(run.findingCount()).isEqualTo(7);
     }
+
+
+    /**
+     * A write of the run's stored state runs until the run is deleted and is skipped after; the
+     * deletion runs its removal once per call.
+     */
+    @Test
+    void aWriteRunsUntilTheRunIsDeleted()
+    {
+        CheckRun run = newRun();
+        java.util.concurrent.atomic.AtomicInteger writes = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger removals = new java.util.concurrent.atomic.AtomicInteger();
+
+        run.writeUnlessDeleted(writes::incrementAndGet);
+        run.markDeleted(removals::incrementAndGet);
+        run.writeUnlessDeleted(writes::incrementAndGet);
+
+        assertThat(writes).as("the write after the deletion is skipped").hasValue(1);
+        assertThat(removals).hasValue(1);
+    }
 }

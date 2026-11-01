@@ -53,16 +53,73 @@ class RunRegistryTest
 
 
     @Test
-    void registerGetRemove(@TempDir Path dir)
+    void registerGetDelete(@TempDir Path dir)
     {
-        RunRegistry registry = registry(store(dir));
+        ReportStore store = store(dir);
+        RunRegistry registry = registry(store);
         CheckRun r = run("r1", "s1");
         registry.register(r);
         assertThat(registry.get("r1")).isSameAs(r);
         assertThat(registry.all()).containsExactly(r);
+        r.markFailed("boom");
 
-        registry.remove("r1");
+        registry.delete(r);
+
         assertThatThrownBy(() -> registry.get("r1")).isInstanceOf(RunNotFoundException.class);
+        assertThat(registry.all()).isEmpty();
+        assertThat(store.loadAllRunRecords().records()).as("the record is deleted too").isEmpty();
+    }
+
+
+    /**
+     * A run in flight is never deleted: it stays in the index and on disk, and the refusal says how
+     * to get it deleted — differently once a cancel has been taken, because a cancelled running run
+     * stays {@code RUNNING} until the engine's next cancellation check.
+     */
+    @Test
+    void deleteRefusesARunInFlightNamingTheWayOut(@TempDir Path dir)
+    {
+        ReportStore store = store(dir);
+        RunRegistry registry = registry(store);
+        CheckRun pending = run("r-p", "s1");
+        CheckRun running = run("r-r", "s1");
+        registry.register(pending);
+        registry.register(running);
+        running.markRunning();
+        running.requestCancel();
+
+        assertThatThrownBy(() -> registry.delete(pending)).isInstanceOf(RunConflictException.class)
+                .hasMessage("run r-p is PENDING; cancel it and retry once it is terminal");
+        assertThatThrownBy(() -> registry.delete(running)).isInstanceOf(RunConflictException.class)
+                .hasMessage("run r-r is RUNNING; cancellation requested; the run ends at the"
+                        + " engine's next check — retry once it is terminal");
+        assertThat(registry.all()).containsExactlyInAnyOrder(pending, running);
+        assertThat(store.loadAllRunRecords().records()).hasSize(2);
+        registry.persist(running);
+        assertThat(store.loadAllRunRecords().records()).as("a refused delete leaves writes alone")
+                .anyMatch(rec -> rec.id().equals("r-r") && "RUNNING".equals(rec.status()));
+    }
+
+
+    /**
+     * A persist after the delete writes nothing (the worker's late write of a run deleted as it
+     * ended), and deleting a run twice is harmless.
+     */
+    @Test
+    void aPersistAfterTheDeleteWritesNothing(@TempDir Path dir)
+    {
+        ReportStore store = store(dir);
+        RunRegistry registry = registry(store);
+        CheckRun r = run("r-late", "s1");
+        registry.register(r);
+        r.markCancelled();
+        registry.delete(r);
+
+        registry.persist(r);
+        registry.delete(r);
+
+        assertThat(store.loadAllRunRecords().records()).isEmpty();
+        assertThatThrownBy(() -> registry.get("r-late")).isInstanceOf(RunNotFoundException.class);
     }
 
 

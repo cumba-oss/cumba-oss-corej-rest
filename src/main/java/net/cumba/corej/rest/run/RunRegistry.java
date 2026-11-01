@@ -144,10 +144,13 @@ public class RunRegistry implements SessionRunGuard
     }
 
 
-    /** Persist a run's current state to its on-disk record (best-effort). */
+    /**
+     * Persist a run's current state to its on-disk record (best-effort). Skipped once the run has
+     * been {@linkplain #delete deleted}, so a late write cannot bring a deleted run back.
+     */
     public void persist(CheckRun run)
     {
-        reportStore.persistRunRecord(RunRecord.of(run));
+        run.writeUnlessDeleted(() -> reportStore.persistRunRecord(RunRecord.of(run)));
     }
 
 
@@ -169,13 +172,36 @@ public class RunRegistry implements SessionRunGuard
 
 
     /**
-     * Remove a run from the in-memory index only. The caller must also remove the on-disk artifacts
-     * (report, log, and the {@code run-<id>.json} record) via {@link ReportStore#delete(String)};
-     * otherwise an orphaned record would rehydrate a phantom run on the next restart.
+     * Deletes a terminal run: drops it from the index and deletes its stored artifacts, the run
+     * record first ({@link ReportStore#delete(String)}). The deletion is ordered against every
+     * write of the run's record and execution log ({@link CheckRun#writeUnlessDeleted}): a write in
+     * progress finishes first and is deleted with the rest, a later one is skipped. So a worker or
+     * a cancel that persists the run's terminal state just after a client deleted it cannot write
+     * the run back, and it does not reappear after a restart. Deleting a run twice is harmless.
+     *
+     * @param run
+     *            the run to delete
+     * @throws RunConflictException
+     *             while the run is {@code PENDING} or {@code RUNNING}: a cancelled running run
+     *             stays {@code RUNNING} until the engine's next cancellation check, and the message
+     *             says so
      */
-    public void remove(String runId)
+    public void delete(CheckRun run)
     {
-        runs.remove(runId);
+        RunStatus status = run.status();
+        if (status.isInFlight())
+        {
+            throw new RunConflictException("run " + run.id() + " is " + status + "; "
+                    + (run.isCancelRequested()
+                            ? "cancellation requested; the run ends at the engine's next check"
+                                    + " — retry once it is terminal"
+                            : "cancel it and retry once it is terminal"));
+        }
+        run.markDeleted(() ->
+        {
+            runs.remove(run.id());
+            reportStore.delete(run.id());
+        });
     }
 
 

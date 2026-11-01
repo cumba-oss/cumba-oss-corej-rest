@@ -59,6 +59,16 @@ public final class CheckRun
      */
     private final Object statusLock = new Object();
 
+    /**
+     * Orders every write of this run's stored state (its run record and its execution log) against
+     * the run's deletion, and guards {@link #deleted}. A lock of its own, not {@link #statusLock}:
+     * a write holds it across file I/O, and a status read must never wait for a disk.
+     */
+    private final Object storageLock = new Object();
+
+    /** Set by {@link #markDeleted}, never cleared; guarded by {@link #storageLock}. */
+    private boolean deleted;
+
     private volatile RunStatus status = RunStatus.PENDING;
 
     private volatile int totalDatasets = -1;
@@ -426,6 +436,50 @@ public final class CheckRun
                 status = RunStatus.CANCELLED;
                 finishedAt = Instant.now();
             }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Storage vs. deletion
+    // ------------------------------------------------------------------
+
+
+    /**
+     * Runs one write of this run's stored state (its run record or its execution log) unless the
+     * run has been deleted. A write and {@link #markDeleted} exclude each other, so a write either
+     * lands before the deletion, which then removes it with the rest, or is skipped: a worker that
+     * persists the terminal state of a run a client deleted a moment earlier cannot write the run
+     * back, and the run does not reappear after a restart.
+     *
+     * @param aWrite
+     *            the write
+     */
+    public void writeUnlessDeleted(Runnable aWrite)
+    {
+        synchronized (storageLock)
+        {
+            if (!deleted)
+            {
+                aWrite.run();
+            }
+        }
+    }
+
+
+    /**
+     * Marks this run deleted and runs {@code aRemoval} (dropping the run from the index and its
+     * artifacts from disk) while no write of its stored state is in progress; every later
+     * {@link #writeUnlessDeleted} write is skipped.
+     *
+     * @param aRemoval
+     *            the removal
+     */
+    public void markDeleted(Runnable aRemoval)
+    {
+        synchronized (storageLock)
+        {
+            deleted = true;
+            aRemoval.run();
         }
     }
 }
