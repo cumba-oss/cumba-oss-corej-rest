@@ -38,9 +38,6 @@ import org.springframework.stereotype.Component;
  * that merely happened to be created under a run.
  * </p>
  */
-// One logger logs (LOG); the tapped Logback loggers are not a logging channel but the run's trees
-// whose levels and appender this class manages.
-@SuppressWarnings("PMD.MoreThanOneLogger")
 @Component
 public class RunLogDebugCapture
 {
