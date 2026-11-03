@@ -21,6 +21,7 @@ import net.cumba.cdisc.metadata.store.MetadataProductCatalogue;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.exec.ScopeMatcher;
+import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.run.StudyValidationService;
 import net.cumba.corej.rest.config.CacheSeedInitializer;
 import net.cumba.corej.rest.config.CorejProperties;
@@ -111,7 +112,7 @@ public class MetaController
     {
         // The catalogue of the store the RUNS read (review round 3, M-REST-TIER): the
         // deployment's target-store outranks the ambient configuration here as for the run.
-        MetadataProductCatalogue catalogue = MetadataProductCatalogue.configuredFrom(
+        MetadataProductCatalogue catalogue = ConfiguredProductCatalogue.configuredFrom(
                 net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
         StoreFormatException problem = catalogue.storeFormatProblem();
         if (problem != null)
