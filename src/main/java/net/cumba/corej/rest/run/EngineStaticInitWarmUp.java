@@ -1,7 +1,7 @@
 package net.cumba.corej.rest.run;
 
 import jakarta.annotation.PostConstruct;
-import net.cumba.corej.core.metadata.DomainClassMap;
+import net.cumba.cdisc.metadata.store.standards.DomainClassMap;
 import org.springframework.stereotype.Component;
 
 /**

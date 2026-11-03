@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
-import net.cumba.corej.core.metadata.ProductKeyResolver;
+import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.report.LibraryValidator;
 import net.cumba.corej.core.run.ProgressListener;
 import net.cumba.corej.core.run.StudyValidationParams;
@@ -299,7 +299,8 @@ public class StudyValidationCheckRunner implements CheckRunner
     static List<String> resolveMetadataProducts(CheckRunRequest req,
             @Nullable String aMetadataStore)
     {
-        return ProductKeyResolver.resolveAllConfigured(req.metadataProducts(), aMetadataStore);
+        return ConfiguredProductCatalogue.resolveAllConfigured(req.metadataProducts(),
+                aMetadataStore);
     }
 
 

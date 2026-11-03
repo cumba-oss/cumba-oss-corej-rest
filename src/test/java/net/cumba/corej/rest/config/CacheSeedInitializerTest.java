@@ -14,7 +14,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import net.cumba.corej.core.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.rest.LogbackCapture;
 import net.razorvine.pickle.Pickler;
@@ -227,7 +227,7 @@ class CacheSeedInitializerTest
         Path target = root.resolve("metadata-cache.zip");
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
         relabelFormatVersion(target, 1);
-        assertThrows(net.cumba.corej.core.metadata.store.StoreFormatException.class,
+        assertThrows(net.cumba.cdisc.metadata.store.StoreFormatException.class,
                 () -> MetadataStore.open(target), "the relabelled store must be refused");
 
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
@@ -260,7 +260,7 @@ class CacheSeedInitializerTest
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
         assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(target)),
                 "a newer-build store is left byte-for-byte alone without refresh");
-        assertThrows(net.cumba.corej.core.metadata.store.StoreFormatException.class,
+        assertThrows(net.cumba.cdisc.metadata.store.StoreFormatException.class,
                 () -> MetadataStore.open(target), "still the newer store");
         // Review round 3 (M1): still PUBLISHED, so a zero-configuration deployment reaches the
         // T1-10 (a) abort naming the newer-build remedy - not a silent R2 degrade and an empty
@@ -270,8 +270,8 @@ class CacheSeedInitializerTest
                 "the newer-build store is published for the engine");
         Path resolved = StoreMetadataProviderFactory.resolveConfiguredFile(null);
         assertEquals(target.toAbsolutePath(), resolved);
-        net.cumba.corej.core.metadata.store.StoreFormatException abort = assertThrows(
-                net.cumba.corej.core.metadata.store.StoreFormatException.class,
+        net.cumba.cdisc.metadata.store.StoreFormatException abort = assertThrows(
+                net.cumba.cdisc.metadata.store.StoreFormatException.class,
                 () -> StoreMetadataProviderFactory.open(resolved));
         assertTrue(abort.writtenByNewerBuild());
         String failure = net.cumba.corej.rest.run.RunExecutor

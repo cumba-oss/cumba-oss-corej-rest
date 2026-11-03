@@ -227,8 +227,7 @@ public class RunExecutor
     {
         String message = aFailure.getMessage() != null ? aFailure.getMessage()
                 : aFailure.getClass().getSimpleName();
-        if (aFailure
-                .getCause() instanceof net.cumba.corej.core.metadata.store.StoreFormatException e)
+        if (aFailure.getCause() instanceof net.cumba.cdisc.metadata.store.StoreFormatException e)
         {
             return message + CacheSeedInitializer.storeFormatRemedy(e, aSeedingEnabled);
         }

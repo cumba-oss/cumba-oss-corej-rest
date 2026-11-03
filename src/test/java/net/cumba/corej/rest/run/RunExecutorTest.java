@@ -332,12 +332,10 @@ class RunExecutorTest
     void anOldFormatStoreFailureNamesTheRemedyThatFitsTheSeedingSwitch()
     {
         IOException failure = new IOException("The metadata store cannot be read.",
-                new net.cumba.corej.core.metadata.store.StoreFormatException(Path.of("s.zip"), 1,
-                        3));
+                new net.cumba.cdisc.metadata.store.StoreFormatException(Path.of("s.zip"), 1, 3));
 
         IOException newer = new IOException("The metadata store cannot be read.",
-                new net.cumba.corej.core.metadata.store.StoreFormatException(Path.of("s.zip"), 99,
-                        3));
+                new net.cumba.cdisc.metadata.store.StoreFormatException(Path.of("s.zip"), 99, 3));
         // Review round 2 (M-NEWER b): a NEWER-build store wants an upgrade or a deliberate
         // refresh - regardless of the seeding switch, and never the plain enable-seeding text.
         for (boolean seeding : new boolean[]

@@ -4,17 +4,17 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import net.cumba.corej.core.CoreLibraryAccess;
-import net.cumba.corej.core.metadata.pickle.HttpArchivePickleSource;
-import net.cumba.corej.core.metadata.pickle.LocalPickleSource;
-import net.cumba.corej.core.metadata.pickle.PickleSource;
-import net.cumba.corej.core.metadata.store.MetadataStore;
-import net.cumba.corej.core.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
+import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
+import net.cumba.cdisc.metadata.store.pickle.PickleSource;
+import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
+import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
+import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
+import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
-import net.cumba.corej.core.metadata.store.seed.PickleStoreSeeder;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedOptions;
-import net.cumba.corej.core.metadata.store.seed.StoreSeedReport;
-import net.cumba.corej.core.metadata.store.seed.WebApiStoreSeeder;
 import net.cumba.datatable.metadatacache.MetadataCacheLocator;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -181,7 +181,7 @@ public class CacheSeedInitializer implements ApplicationRunner
             StoreSeedReport report;
             if (config.isFromApi())
             {
-                CoreLibraryAccess access = CoreLibraryAccess.openIfConfigured().orElse(null);
+                CdiscLibraryAccess access = CdiscLibraryAccess.openIfConfigured().orElse(null);
                 if (access == null)
                 {
                     LOG.warn("corej.cache-seed.from-api needs a CDISC Library API key "

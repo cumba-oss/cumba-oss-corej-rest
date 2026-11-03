@@ -386,9 +386,9 @@ class StudyValidationCheckRunnerTest
     {
         Path ambient = dir.resolve("ambient-store.zip");
         Path named = dir.resolve("named-store.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(List.of()).write(ambient);
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(List.of()).write(named);
 
         net.cumba.corej.rest.config.CorejProperties props = new net.cumba.corej.rest.config.CorejProperties();
@@ -439,7 +439,7 @@ class StudyValidationCheckRunnerTest
         throws Exception
     {
         Path named = dir.resolve("named-b.zip");
-        new net.cumba.corej.core.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().publishedCtPackages(List.of())
                 .productCatalogue(List.of("standards/sdtmig/3-4")).write(named);
         net.cumba.corej.rest.config.CorejProperties props = new net.cumba.corej.rest.config.CorejProperties();
         props.getCacheSeed().setEnabled(false);
