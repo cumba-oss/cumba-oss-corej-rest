@@ -191,6 +191,80 @@ class CacheSeedInitializerTest
     }
 
 
+    /**
+     * Review REV-B M2: the store records the files its codetables were read from (name and
+     * SHA-256), not the folder path. On a start without refresh, a folder in step with the part is
+     * silent; the SAME folder path with an added file — and with a replaced file — WARNs that the
+     * folder is not read on this start and names {@code refresh=true}; the store is left alone.
+     */
+    @Test
+    void aChangedFileInTheSameFolderWarnsThatTheFolderIsNotReadOnThisStart(@TempDir Path root)
+        throws IOException
+    {
+        Path target = root.resolve("metadata-cache.zip");
+        Path pkl = pickleDir(root);
+        Path folder = codetablesDir(root);
+        initializer(pkl, target, false, folder).run(new DefaultApplicationArguments());
+        assertEquals(CodetableState.SEEDED, codetableStateOf(target));
+
+        assertEquals(List.of(), warningsOfAStartWithout(pkl, target, folder),
+                "a folder in step with the store's part is silent");
+
+        // an unrecognised file changes nothing the reader would read
+        Files.writeString(folder.resolve("notes.txt"), "not a codetable");
+        assertEquals(List.of(), warningsOfAStartWithout(pkl, target, folder));
+
+        Path added = folder.resolve("DD_Codetable_Mapping_2024-01-01.xlsx");
+        CodetableWorkbooks.ddShaped().write(added);
+        List<String> warnings = warningsOfAStartWithout(pkl, target, folder);
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(
+                warnings.get(0).contains("differ from the ones the metadata store")
+                        && warnings.get(0).contains("the folder is not read on this start")
+                        && warnings.get(0).contains("corej.cache-seed.refresh=true"),
+                warnings.get(0));
+        assertEquals(List.of("DD_Codetable_Mapping_2023-06-30.xlsx"), storedSources(target),
+                "without refresh the existing store is left alone");
+
+        // replaced bytes under the recorded name: the same file name, another SHA-256
+        Files.delete(added);
+        Path recorded = folder.resolve("DD_Codetable_Mapping_2023-06-30.xlsx");
+        Map<String, String> before = CacheSeedInitializer.recognisedFiles(folder);
+        CodetableWorkbooks.ddShaped().sheet("Notes", List.of(List.of("an ignored sheet")))
+                .write(recorded);
+        assertEquals(before.keySet(), CacheSeedInitializer.recognisedFiles(folder).keySet());
+        warnings = warningsOfAStartWithout(pkl, target, folder);
+        assertEquals(1, warnings.size(), warnings::toString);
+        assertTrue(warnings.get(0).contains("the folder is not read on this start"),
+                warnings.get(0));
+
+        // the remedy reads the folder, and the next start is silent (no loop)
+        initializer(pkl, target, true, folder).run(new DefaultApplicationArguments());
+        assertEquals(List.of(), warningsOfAStartWithout(pkl, target, folder));
+    }
+
+
+    private static List<String> storedSources(Path aStore) throws IOException
+    {
+        try (MetadataStore opened = MetadataStore.open(aStore))
+        {
+            return List.copyOf(CacheSeedInitializer.sourcesOf(opened.codetables()).keySet());
+        }
+    }
+
+
+    /** Runs a start-up over an existing store without refresh and returns its WARN messages. */
+    private static List<String> warningsOfAStartWithout(Path aPkl, Path aTarget, Path aFolder)
+    {
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(aPkl, aTarget, false, aFolder).run(new DefaultApplicationArguments());
+            return log.messagesAt(ch.qos.logback.classic.Level.WARN);
+        }
+    }
+
+
     @Test
     void seedsTheConfiguredTargetStoreAtStartup(@TempDir Path root) throws IOException
     {

@@ -4,9 +4,12 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Map;
+import java.util.TreeMap;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
 import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
 import net.cumba.cdisc.metadata.store.pickle.PickleSource;
@@ -15,6 +18,7 @@ import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
 import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.datatable.metadatacache.MetadataCacheLocator;
 import org.jspecify.annotations.Nullable;
@@ -233,9 +237,13 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /**
      * G-350 (V2 for this surface): a codetables folder is configured but the existing store is left
-     * alone (no {@code refresh}) — when the store holds no codetables, or codetables an older build
-     * read, the folder would never be read, so say how to get it read. A store that does not open
-     * is left to the run's own refusal.
+     * alone (no {@code refresh}), so the folder is not read on this start. Start-up says so, and
+     * names {@code refresh=true}, when the folder would change the store's part: the part is not
+     * seeded or outdated, or the folder's recognised files (name and SHA-256, read by the store's
+     * own {@link CodetableFolderReader}) differ from the files the part was seeded from (review
+     * REV-B M2 — the same folder PATH with added, removed or replaced files). A folder in step with
+     * the part, or a folder without a recognised file over a part that is not seeded, says only
+     * what is the case. A store that does not open is left to the run's own refusal.
      */
     private void warnIfCodetablesNotSeeded(Path aTarget)
     {
@@ -244,20 +252,77 @@ public class CacheSeedInitializer implements ApplicationRunner
         {
             return;
         }
+        StoredCodetables part;
         try (MetadataStore opened = MetadataStore.open(aTarget))
         {
-            CodetableState state = opened.codetables().state();
-            if (state != CodetableState.SEEDED)
-            {
-                LOG.warn("corej.cache-seed.codetables-dir names {} but the metadata store at {}"
-                        + " holds codetables in state {}; set corej.cache-seed.refresh=true for"
-                        + " one start-up to seed them from the folder", folder, aTarget, state);
-            }
+            part = opened.codetables();
         }
         catch (IOException | RuntimeException e)
         {
             LOG.debug("Metadata store at {} did not open for the codetables check", aTarget, e);
+            return;
         }
+        Map<String, String> folderFiles;
+        try
+        {
+            folderFiles = recognisedFiles(folder);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.warn("corej.cache-seed.codetables-dir names {}, which cannot be read ({}); the"
+                    + " folder is not read on this start, and a seed from it would fail the same"
+                    + " way", folder, e.getMessage());
+            return;
+        }
+        CodetableState state = part.state();
+        Map<String, String> seededFrom = sourcesOf(part);
+        if (state == CodetableState.SEEDED && folderFiles.equals(seededFrom))
+        {
+            return;
+        }
+        if (state == CodetableState.NOT_SEEDED && folderFiles.isEmpty())
+        {
+            LOG.warn("corej.cache-seed.codetables-dir names {} but it holds no codetable file this"
+                    + " build recognises (<ID>_Codetable_Mapping_<yyyy-MM-dd>.xlsx), and the"
+                    + " metadata store at {} holds none either", folder, aTarget);
+            return;
+        }
+        if (state != CodetableState.SEEDED)
+        {
+            LOG.warn("corej.cache-seed.codetables-dir names {} but the metadata store at {}"
+                    + " holds codetables in state {}; the folder is not read on this start: set"
+                    + " corej.cache-seed.refresh=true for one start-up to seed them from the"
+                    + " folder", folder, aTarget, state);
+            return;
+        }
+        LOG.warn("corej.cache-seed.codetables-dir names {}, whose codetable files differ from the"
+                + " ones the metadata store at {} was seeded from (folder: {}; store: {}); the"
+                + " folder is not read on this start: set corej.cache-seed.refresh=true for one"
+                + " start-up to re-seed from it", folder, aTarget, folderFiles.keySet(),
+                seededFrom.keySet());
+    }
+
+
+    /**
+     * The folder's codetable files as the store's reader recognises them: file name to lower-case
+     * SHA-256 hex, read by {@link CodetableFolderReader#read} itself so the recognition (name
+     * pattern, known ids, one file per edition) cannot drift from what a seed would record.
+     */
+    static Map<String, String> recognisedFiles(Path aFolder) throws IOException
+    {
+        return sourcesOf(CodetableFolderReader.read(aFolder).codetables());
+    }
+
+
+    /** The files a part was seeded from (file name to SHA-256); empty without a part. */
+    static Map<String, String> sourcesOf(StoredCodetables aPart)
+    {
+        Map<String, String> files = new TreeMap<>();
+        if (aPart instanceof StoredCodetables.Seeded seeded)
+        {
+            seeded.sources().forEach(src -> files.put(src.file(), src.sha256()));
+        }
+        return files;
     }
 
 

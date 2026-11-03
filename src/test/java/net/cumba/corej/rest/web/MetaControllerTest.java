@@ -294,15 +294,97 @@ class MetaControllerTest
         st = controllerOver(plain).storeStatus();
         assertThat(st.codetables()).isEqualTo("NOT_SEEDED");
         assertThat(st.editions()).isEmpty();
-        assertThat(st.line()).contains("re-seed with corej.cache-seed.codetables-dir");
+        assertThat(st.line()).contains("corej.cache-seed.codetables-dir");
     }
 
 
     private static MetaController controllerOver(Path aStore)
     {
+        return controllerOver(aStore, false);
+    }
+
+
+    private static MetaController controllerOver(Path aStore, boolean aSeedingEnabled)
+    {
         CorejProperties p = new CorejProperties();
         p.getCacheSeed().setTargetStore(aStore.toString());
+        p.getCacheSeed().setEnabled(aSeedingEnabled);
         return new MetaController(p);
+    }
+
+
+    /**
+     * Review REV-B M1: the folder is read only by a start-up seed, which runs only with
+     * {@code corej.cache-seed.enabled=true} — so with seeding off the remedy of a part that is not
+     * seeded or outdated names that switch (the {@code storeFormatRemedy} precedent), and with
+     * seeding on it does not.
+     */
+    @Test
+    void storeStatusRemedyNamesTheSeedingSwitchOnlyWhenSeedingIsOff(@TempDir Path aDir)
+        throws IOException
+    {
+        Path plain = aDir.resolve("plain.zip");
+        new MetadataStoreWriter().publishedCtPackages(List.of()).write(plain);
+        Path outdated = aDir.resolve("outdated.zip");
+        new MetadataStoreWriter().publishedCtPackages(List.of())
+                .codetables(CodetableFixtures.seeded(0)).write(outdated);
+
+        assertThat(controllerOver(plain, false).storeStatus().line())
+                .isEqualTo("Codetables: not seeded: re-seed with corej.cache-seed.enabled=true,"
+                        + " corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true");
+        assertThat(controllerOver(outdated, false).storeStatus().line())
+                .isEqualTo("Codetables: outdated: re-seed with corej.cache-seed.enabled=true,"
+                        + " corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true");
+        assertThat(controllerOver(plain, true).storeStatus().line()).isEqualTo(
+                "Codetables: not seeded: re-seed with corej.cache-seed.codetables-dir and"
+                        + " corej.cache-seed.refresh=true");
+        assertThat(controllerOver(outdated, true).storeStatus().line())
+                .isEqualTo("Codetables: outdated: re-seed with corej.cache-seed.codetables-dir and"
+                        + " corej.cache-seed.refresh=true");
+    }
+
+
+    /**
+     * Review REV-B L6: a configured store file that does not exist is not "no metadata store
+     * configured" — the line says the configured file is missing, with this deployment's remedy.
+     */
+    @Test
+    void aConfiguredButMissingStoreFileSaysSo(@TempDir Path aDir)
+    {
+        Path missing = aDir.resolve("absent.zip");
+
+        MetaController.StoreStatus off = controllerOver(missing, false).storeStatus();
+        assertThat(off.codetables()).isEqualTo("UNKNOWN");
+        assertThat(off.line()).isEqualTo("Codetables: unknown (the configured metadata store file"
+                + " does not exist: set corej.cache-seed.enabled=true to seed it at start-up, or"
+                + " provision the file)");
+        assertThat(controllerOver(missing, true).storeStatus().line()).isEqualTo("Codetables:"
+                + " unknown (the configured metadata store file does not exist: check the start-up"
+                + " log for the seeding failure)");
+
+        // the system-property tier names a store as well
+        System.setProperty(StoreMetadataProviderFactory.STORE_PROPERTY, missing.toString());
+        assertThat(new MetaController().storeStatus().line()).contains("does not exist");
+    }
+
+
+    /**
+     * Review REV-B L6: an unchecked failure of the store's open answers the documented 503 with its
+     * cause kept, not a 500.
+     */
+    @Test
+    void anUncheckedOpenFailureIsTheDocumented503WithItsCause(@TempDir Path aDir)
+    {
+        IllegalStateException cause = new IllegalStateException("a part the reader refuses");
+        assertThatThrownBy(() -> MetaController.statusOf(aDir.resolve("store.zip"), p ->
+        {
+            throw cause;
+        }, false)).isInstanceOfSatisfying(ResponseStatusException.class, e ->
+        {
+            assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+            assertThat(e.getReason()).isEqualTo("the metadata store cannot be read");
+            assertThat(e.getCause()).isSameAs(cause);
+        });
     }
 
 

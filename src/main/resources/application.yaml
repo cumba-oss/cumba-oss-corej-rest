@@ -87,10 +87,19 @@ corej:
   #                                 # (<ID>_Codetable_Mapping_<yyyy-MM-dd>.xlsx), read into the
   #                                 # store's codetables at seed time; blank = the existing
   #                                 # store's codetables are carried forward (refresh: true drops
-  #                                 # them). An existing store is not re-seeded unless refresh is
-  #                                 # true, so adding or changing the folder needs one start-up
-  #                                 # with refresh: true. Keep earlier codetable editions in the
-  #                                 # folder: only editions dated on or before the bound CT apply.
+  #                                 # them). ⚠ The folder is read ONLY by a start-up seed: only
+  #                                 # with enabled: true, and into an EXISTING store only with
+  #                                 # refresh: true - so adding or changing the folder, or the
+  #                                 # files in it, needs one start-up with enabled: true and
+  #                                 # refresh: true. The store records the files it was seeded
+  #                                 # from (name and SHA-256), not the folder path: with
+  #                                 # enabled: true and refresh: false, start-up WARNs when the
+  #                                 # folder's files differ from those (the same path with added,
+  #                                 # removed or replaced files included) and says the folder is
+  #                                 # not read on this start. With enabled: false nothing at
+  #                                 # start-up reads the folder; /api/meta/store-status names the
+  #                                 # remedy. Keep earlier codetable editions in the folder: only
+  #                                 # editions dated on or before the bound CT apply.
   cache-seed:
     enabled: false
   # ---- the brand of the bundled SPA (-Pbundle-web; PLAN-web-branding-and-theme) -------------

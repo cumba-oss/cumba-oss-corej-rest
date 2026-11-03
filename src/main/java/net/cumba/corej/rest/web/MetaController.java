@@ -29,6 +29,7 @@ import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.run.StudyValidationService;
 import net.cumba.corej.rest.config.CacheSeedInitializer;
 import net.cumba.corej.rest.config.CorejProperties;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -137,43 +138,88 @@ public class MetaController
      * (PLAN-corej-engine-sdtm-increment-gaps G-350, V1) — seeded, not seeded or outdated, its
      * editions and reader revision, and this deployment's remedy.
      *
-     * @return the status; {@code UNKNOWN} when no store is configured (or the file is missing)
+     * @return the status; {@code UNKNOWN} when no store is configured, or the configured file is
+     *         missing (its line says so)
      * @throws ResponseStatusException
      *             with HTTP 503 when that store has a format this engine refuses (the
-     *             {@code run-options} reason and remedy) or cannot be read
+     *             {@code run-options} reason and remedy) or cannot be read (an unchecked failure of
+     *             the open included; the cause is kept)
      */
     @GetMapping("/store-status")
     @Operation(summary = "The metadata store's codetables part",
             description = "G-350 V1: whether the store the runs read holds the CDISC codetables "
                     + "(SEEDED), lacks them (NOT_SEEDED) or holds a part an older reader wrote "
                     + "(OUTDATED): the codetable rules SKIP with \"re-seed\" until the store is "
-                    + "seeded with corej.cache-seed.codetables-dir. UNKNOWN when no store is "
-                    + "configured.")
+                    + "seeded with corej.cache-seed.codetables-dir (start-up seeding needs "
+                    + "corej.cache-seed.enabled=true). UNKNOWN when no store is configured, or "
+                    + "when the configured store file does not exist (the line says which).")
     public StoreStatus storeStatus()
     {
-        Path store = MetadataStoreLocation.resolveConfiguredFile(
-                net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
+        String explicit = net.cumba.corej.rest.run.StudyValidationCheckRunner
+                .configuredRunStore(properties);
+        boolean seedingEnabled = properties.getCacheSeed().isEnabled();
+        Path store = MetadataStoreLocation.resolveConfiguredFile(explicit);
         if (store == null)
         {
-            return StoreStatus.UNKNOWN;
+            // Review REV-B L6: a store that is NAMED (target-store, CDISC_METADATA_STORE or
+            // cdisc.metadata.store) but missing is not "no store configured".
+            return anyStoreConfigured(explicit) ? StoreStatus.missing(seedingEnabled)
+                    : StoreStatus.UNKNOWN;
         }
-        try (MetadataStore opened = MetadataStore.open(store))
+        return statusOf(store, MetadataStore::open, seedingEnabled);
+    }
+
+    /** How {@link #statusOf} opens a store: {@link MetadataStore#open}, or a test's fake. */
+    @FunctionalInterface
+    interface StoreOpener
+    {
+
+        /** Opens the store at {@code aStore}. */
+        MetadataStore open(Path aStore) throws IOException;
+    }
+
+    /**
+     * The status of the existing store file {@code aStore}, opened through {@code aOpener}; the 503
+     * mapping of {@link #storeStatus()}.
+     */
+    static StoreStatus statusOf(Path aStore, StoreOpener aOpener, boolean aSeedingEnabled)
+    {
+        try (MetadataStore opened = aOpener.open(aStore))
         {
-            return StoreStatus.of(opened.codetables());
+            return StoreStatus.of(opened.codetables(), aSeedingEnabled);
         }
         catch (StoreFormatException e)
         {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    e.describe() + "." + CacheSeedInitializer.storeFormatRemedy(e,
-                            properties.getCacheSeed().isEnabled()),
+                    e.describe() + "." + CacheSeedInitializer.storeFormatRemedy(e, aSeedingEnabled),
                     e);
         }
-        catch (IOException e)
+        catch (IOException | RuntimeException e)
         {
-            LOG.warn("Metadata store {} could not be read for its status", store, e);
+            // Review REV-B L6: an unchecked failure of the open (a malformed part the reader
+            // refuses) is the documented 503 with its cause, not a 500.
+            LOG.warn("Metadata store {} could not be read for its status", aStore, e);
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
                     "the metadata store cannot be read", e);
         }
+    }
+
+
+    /**
+     * Whether any tier of the run's store location names a store file — the explicit
+     * {@code target-store}, {@link MetadataStoreLocation#STORE_ENV} or
+     * {@link MetadataStoreLocation#STORE_PROPERTY} — whether or not that file exists.
+     */
+    static boolean anyStoreConfigured(@Nullable String aExplicit)
+    {
+        return isNamed(aExplicit) || isNamed(System.getenv(MetadataStoreLocation.STORE_ENV))
+                || isNamed(System.getProperty(MetadataStoreLocation.STORE_PROPERTY));
+    }
+
+
+    private static boolean isNamed(@Nullable String aValue)
+    {
+        return aValue != null && !aValue.isBlank();
     }
 
 
@@ -380,7 +426,7 @@ public class MetaController
      *
      * @param codetables
      *            {@code SEEDED}, {@code NOT_SEEDED}, {@code OUTDATED}, or {@code UNKNOWN} when no
-     *            store is configured
+     *            store is configured or the configured file does not exist
      * @param editions
      *            the part's editions, {@code <ID>@<yyyy-MM-dd>} by id then date; empty unless
      *            seeded or outdated
@@ -392,7 +438,8 @@ public class MetaController
     @Schema(description = "The metadata store's codetables part (G-350)")
     public record StoreStatus(@Schema(description = "SEEDED, NOT_SEEDED (re-seed with "
             + "corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true), OUTDATED (an "
-            + "older reader wrote it: re-seed) or UNKNOWN (no store configured)", allowableValues =
+            + "older reader wrote it: re-seed) or UNKNOWN (no store configured, or the configured "
+            + "store file does not exist)", allowableValues =
     {
             "SEEDED", "NOT_SEEDED", "OUTDATED", "UNKNOWN"
         }) String codetables,
@@ -411,21 +458,60 @@ public class MetaController
         }
 
 
-        /** The status of an open store's part. */
-        static StoreStatus of(StoredCodetables aCodetables)
+        /**
+         * A store file is configured but does not exist (review REV-B L6): nothing can be told of
+         * its codetables, and the line says why and what to do.
+         *
+         * @param aSeedingEnabled
+         *            whether start-up seeding is on ({@code corej.cache-seed.enabled})
+         */
+        static StoreStatus missing(boolean aSeedingEnabled)
+        {
+            return new StoreStatus("UNKNOWN", List.of(), 0,
+                    "Codetables: unknown (the configured metadata store file does not exist: "
+                            + (aSeedingEnabled ? "check the start-up log for the seeding failure"
+                                    : "set corej.cache-seed.enabled=true to seed it at start-up,"
+                                            + " or provision the file")
+                            + ")");
+        }
+
+
+        /**
+         * This surface's remedy for a part that is not seeded or outdated (review REV-B M1, the
+         * {@code storeFormatRemedy} precedent): the folder is read only by a start-up seed, which
+         * runs only with {@code corej.cache-seed.enabled=true}, and into an existing store only
+         * with {@code corej.cache-seed.refresh=true}.
+         */
+        static String reseedRemedy(boolean aSeedingEnabled)
+        {
+            return aSeedingEnabled
+                    ? "re-seed with corej.cache-seed.codetables-dir and"
+                            + " corej.cache-seed.refresh=true"
+                    : "re-seed with corej.cache-seed.enabled=true, corej.cache-seed.codetables-dir"
+                            + " and corej.cache-seed.refresh=true";
+        }
+
+
+        /**
+         * The status of an open store's part.
+         *
+         * @param aSeedingEnabled
+         *            whether start-up seeding is on: the remedy names
+         *            {@code corej.cache-seed.enabled=true} when it is off
+         */
+        static StoreStatus of(StoredCodetables aCodetables, boolean aSeedingEnabled)
         {
             CodetableState state = aCodetables.state();
             if (!(aCodetables instanceof StoredCodetables.Seeded seeded))
             {
                 return new StoreStatus(state.name(), List.of(), 0,
-                        "Codetables: not seeded: re-seed with corej.cache-seed.codetables-dir"
-                                + " (and corej.cache-seed.refresh=true)");
+                        "Codetables: not seeded: " + reseedRemedy(aSeedingEnabled));
             }
             List<String> editions = seeded.editions().stream().map(e -> e.id() + "@" + e.edition())
                     .toList();
             String listed = editions.isEmpty() ? "no editions" : String.join(", ", editions);
             String line = state == CodetableState.OUTDATED
-                    ? "Codetables: outdated: re-seed (corej.cache-seed.refresh=true)"
+                    ? "Codetables: outdated: " + reseedRemedy(aSeedingEnabled)
                     : "Codetables: seeded (" + listed + "; reader revision "
                             + seeded.readerRevision() + ")";
             return new StoreStatus(state.name(), editions, seeded.readerRevision(), line);
