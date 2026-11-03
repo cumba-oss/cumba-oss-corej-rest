@@ -46,6 +46,49 @@ class OpenApiDocTest
 
 
     /**
+     * PLAN-corej-engine-sdtm-increment-gaps: the G-350 V1 store-status endpoint and the two
+     * conformance fields (G-355 {@code hgncVersion}, G-350 V3 {@code codetables}) are published,
+     * the contract cumba-corej-web's snapshot carries.
+     */
+    @Test
+    void theCodetablesStatusAndTheHgncVersionArePublished() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/api/meta/store-status'].get").exists())
+                .andExpect(jsonPath("$.components.schemas.StoreStatus.properties.codetables.enum")
+                        .isArray())
+                .andExpect(jsonPath("$.components.schemas.StoreStatus.properties.line").exists())
+                .andExpect(
+                        jsonPath("$.components.schemas.ConformanceResponse.properties.hgncVersion")
+                                .exists())
+                .andExpect(
+                        jsonPath("$.components.schemas.ConformanceResponse.properties.codetables")
+                                .exists());
+    }
+
+
+    /**
+     * Writes the served spec to the file {@code -Dopenapi.dump=<absolute path>} names: the file
+     * cumba-corej-web's {@code COREJ_OPENAPI_SPEC} override reads to regenerate its snapshot (the
+     * monorepo's {@code generate-openapi} dump; the cross-repo drift guard is retired, see
+     * RETIRED-OPENAPI-DRIFT-GUARD.md). A no-op otherwise.
+     */
+    @Test
+    void dumpTheServedSpecOnRequest() throws Exception
+    {
+        String target = System.getProperty("openapi.dump", "");
+        if (target.isBlank())
+        {
+            return;
+        }
+        String served = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn()
+                .getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.writeString(Path.of(target), served,
+                java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+
+    /**
      * {@code referenceDataFilenames} is deprecated on the published surface and points callers at
      * {@code datasetFilter} (wave-37 lane D). ⛔ The field is <b>not</b> removed — {@code W32-F1}
      * froze the v1 surface, so removal is a v2 question; the deprecation flag is what tells a

@@ -83,6 +83,14 @@ corej:
   #                                 # a NEWER build is left alone (logged at ERROR, published, every
   #                                 # run on it fails with "upgrade this service"); only an explicit
   #                                 # refresh: true replaces it, because that is a downgrade.
+  #     codetables-dir:             # the folder of CDISC codetable mapping files you downloaded
+  #                                 # (<ID>_Codetable_Mapping_<yyyy-MM-dd>.xlsx), read into the
+  #                                 # store's codetables at seed time; blank = the existing
+  #                                 # store's codetables are carried forward (refresh: true drops
+  #                                 # them). An existing store is not re-seeded unless refresh is
+  #                                 # true, so adding or changing the folder needs one start-up
+  #                                 # with refresh: true. Keep earlier codetable editions in the
+  #                                 # folder: only editions dated on or before the bound CT apply.
   cache-seed:
     enabled: false
   # ---- the brand of the bundled SPA (-Pbundle-web; PLAN-web-branding-and-theme) -------------

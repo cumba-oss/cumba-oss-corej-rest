@@ -17,8 +17,12 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataProductCatalogue;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStoreLocation;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.exec.ScopeMatcher;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
@@ -125,6 +129,51 @@ public class MetaController
                             properties.getCacheSeed().isEnabled()));
         }
         return runOptions(catalogue.keys());
+    }
+
+
+    /**
+     * {@code GET /api/meta/store-status}: the codetables part of the metadata store the runs read
+     * (PLAN-corej-engine-sdtm-increment-gaps G-350, V1) — seeded, not seeded or outdated, its
+     * editions and reader revision, and this deployment's remedy.
+     *
+     * @return the status; {@code UNKNOWN} when no store is configured (or the file is missing)
+     * @throws ResponseStatusException
+     *             with HTTP 503 when that store has a format this engine refuses (the
+     *             {@code run-options} reason and remedy) or cannot be read
+     */
+    @GetMapping("/store-status")
+    @Operation(summary = "The metadata store's codetables part",
+            description = "G-350 V1: whether the store the runs read holds the CDISC codetables "
+                    + "(SEEDED), lacks them (NOT_SEEDED) or holds a part an older reader wrote "
+                    + "(OUTDATED): the codetable rules SKIP with \"re-seed\" until the store is "
+                    + "seeded with corej.cache-seed.codetables-dir. UNKNOWN when no store is "
+                    + "configured.")
+    public StoreStatus storeStatus()
+    {
+        Path store = MetadataStoreLocation.resolveConfiguredFile(
+                net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
+        if (store == null)
+        {
+            return StoreStatus.UNKNOWN;
+        }
+        try (MetadataStore opened = MetadataStore.open(store))
+        {
+            return StoreStatus.of(opened.codetables());
+        }
+        catch (StoreFormatException e)
+        {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    e.describe() + "." + CacheSeedInitializer.storeFormatRemedy(e,
+                            properties.getCacheSeed().isEnabled()),
+                    e);
+        }
+        catch (IOException e)
+        {
+            LOG.warn("Metadata store {} could not be read for its status", store, e);
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    "the metadata store cannot be read", e);
+        }
     }
 
 
@@ -325,6 +374,64 @@ public class MetaController
             LOG.warn("Failed to read rule pack {}", pack, e);
         }
     }
+
+    /**
+     * The metadata store's codetables part (G-350 V1).
+     *
+     * @param codetables
+     *            {@code SEEDED}, {@code NOT_SEEDED}, {@code OUTDATED}, or {@code UNKNOWN} when no
+     *            store is configured
+     * @param editions
+     *            the part's editions, {@code <ID>@<yyyy-MM-dd>} by id then date; empty unless
+     *            seeded or outdated
+     * @param readerRevision
+     *            the reader revision that wrote the part, 0 without one
+     * @param line
+     *            the V1 line, e.g. {@code Codetables: seeded (DD@2023-06-30; reader revision 1)}
+     */
+    @Schema(description = "The metadata store's codetables part (G-350)")
+    public record StoreStatus(@Schema(description = "SEEDED, NOT_SEEDED (re-seed with "
+            + "corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true), OUTDATED (an "
+            + "older reader wrote it: re-seed) or UNKNOWN (no store configured)", allowableValues =
+    {
+            "SEEDED", "NOT_SEEDED", "OUTDATED", "UNKNOWN"
+        }) String codetables,
+            @Schema(description = "the seeded editions, <ID>@<yyyy-MM-dd>") List<String> editions,
+            @Schema(description = "the reader revision that wrote the part, 0 without one") int readerRevision,
+            @Schema(description = "the human-readable status line") String line){
+
+        /** No store configured: nothing can be told. */
+        public static final StoreStatus UNKNOWN = new StoreStatus("UNKNOWN", List.of(), 0,
+                "Codetables: unknown (no metadata store configured)");
+
+        /** Null-safe canonicalisation of the components. */
+        public StoreStatus
+        {
+            editions = editions == null ? List.of() : List.copyOf(editions);
+        }
+
+
+        /** The status of an open store's part. */
+        static StoreStatus of(StoredCodetables aCodetables)
+        {
+            CodetableState state = aCodetables.state();
+            if (!(aCodetables instanceof StoredCodetables.Seeded seeded))
+            {
+                return new StoreStatus(state.name(), List.of(), 0,
+                        "Codetables: not seeded: re-seed with corej.cache-seed.codetables-dir"
+                                + " (and corej.cache-seed.refresh=true)");
+            }
+            List<String> editions = seeded.editions().stream().map(e -> e.id() + "@" + e.edition())
+                    .toList();
+            String listed = editions.isEmpty() ? "no editions" : String.join(", ", editions);
+            String line = state == CodetableState.OUTDATED
+                    ? "Codetables: outdated: re-seed (corej.cache-seed.refresh=true)"
+                    : "Codetables: seeded (" + listed + "; reader revision "
+                            + seeded.readerRevision() + ")";
+            return new StoreStatus(state.name(), editions, seeded.readerRevision(), line);
+        }
+    }
+
 
     /** Valid values for the run form's fields. */
     @Schema(description = "Valid values for the run form")

@@ -347,6 +347,15 @@ public class CorejProperties
          */
         private boolean refresh;
 
+        /**
+         * The folder of the user's CDISC codetable mapping files a seed reads into the store's
+         * codetables part (PLAN-corej-engine-sdtm-increment-gaps G-350, ENG-D21). Blank: the
+         * existing store's codetables are carried forward, and {@code refresh} drops them. ⚠ A
+         * store that exists is not re-seeded unless {@code refresh} is set, so adding or changing
+         * this folder needs one start-up with {@code refresh=true}.
+         */
+        private @Nullable String codetablesDir;
+
         public boolean isEnabled()
         {
             return enabled;
@@ -452,6 +461,18 @@ public class CorejProperties
         public void setRefresh(boolean refresh)
         {
             this.refresh = refresh;
+        }
+
+
+        public @Nullable String getCodetablesDir()
+        {
+            return codetablesDir;
+        }
+
+
+        public void setCodetablesDir(@Nullable String codetablesDir)
+        {
+            this.codetablesDir = codetablesDir;
         }
     }
 

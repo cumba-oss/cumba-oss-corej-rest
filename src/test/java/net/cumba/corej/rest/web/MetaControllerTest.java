@@ -14,7 +14,9 @@ import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.rest.config.CorejProperties;
@@ -257,6 +259,50 @@ class MetaControllerTest
                 .extracting(MetaController.RuleOption::id).containsExactly("CORE-1");
         // ... and an unknown pack is empty, not an error.
         assertThat(new MetaController().rules("cdisc-sendig-9-9").rules()).isEmpty();
+    }
+
+
+    /**
+     * G-350 V1: the store-status endpoint reports the codetables part of the store the runs read —
+     * seeded (editions, revision), outdated, not seeded; UNKNOWN without a store.
+     */
+    @Test
+    void storeStatusReportsTheCodetablesPart(@TempDir Path aDir) throws IOException
+    {
+        assertThat(new MetaController().storeStatus())
+                .isEqualTo(MetaController.StoreStatus.UNKNOWN);
+
+        Path seeded = aDir.resolve("seeded.zip");
+        new MetadataStoreWriter().publishedCtPackages(List.of())
+                .codetables(CodetableFixtures.seeded()).write(seeded);
+        MetaController.StoreStatus st = controllerOver(seeded).storeStatus();
+        assertThat(st.codetables()).isEqualTo("SEEDED");
+        assertThat(st.editions()).containsExactly("DD@2023-06-30", "ONCOLOGY@2026-09-25");
+        assertThat(st.readerRevision()).isEqualTo(CodetableFolderReader.REVISION);
+        assertThat(st.line()).isEqualTo("Codetables: seeded (DD@2023-06-30, ONCOLOGY@2026-09-25;"
+                + " reader revision " + CodetableFolderReader.REVISION + ")");
+
+        Path outdated = aDir.resolve("outdated.zip");
+        new MetadataStoreWriter().publishedCtPackages(List.of())
+                .codetables(CodetableFixtures.seeded(0)).write(outdated);
+        st = controllerOver(outdated).storeStatus();
+        assertThat(st.codetables()).isEqualTo("OUTDATED");
+        assertThat(st.line()).startsWith("Codetables: outdated: re-seed");
+
+        Path plain = aDir.resolve("plain.zip");
+        new MetadataStoreWriter().publishedCtPackages(List.of()).write(plain);
+        st = controllerOver(plain).storeStatus();
+        assertThat(st.codetables()).isEqualTo("NOT_SEEDED");
+        assertThat(st.editions()).isEmpty();
+        assertThat(st.line()).contains("re-seed with corej.cache-seed.codetables-dir");
+    }
+
+
+    private static MetaController controllerOver(Path aStore)
+    {
+        CorejProperties p = new CorejProperties();
+        p.getCacheSeed().setTargetStore(aStore.toString());
+        return new MetaController(p);
     }
 
 

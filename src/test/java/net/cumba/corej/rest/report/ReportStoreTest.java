@@ -219,7 +219,8 @@ class ReportStoreTest
                 + "\"UNII_Version\":\"unii-1\",\"Med_RT_Version\":\"medrt-2\","
                 + "\"MedDRA_Version\":\"meddra-3\",\"WHODRUG_Version\":\"whodrug-4\","
                 + "\"SNOMED_Version\":\"snomed-5\",\"LOINC_Version\":\"loinc-6\","
-                + "\"Neoplasm_Version\":\"neoplasm-7\"},"
+                + "\"Neoplasm_Version\":\"neoplasm-7\",\"HGNC_Version\":\"2026-10-31\","
+                + "\"Codetables\":\"codetable rules SKIPPED: re-seed\"},"
                 + "\"Dataset_Details\":[],\"Issue_Summary\":[],\"Issue_Details\":[],"
                 + "\"Rules_Report\":[]}");
 
@@ -234,6 +235,9 @@ class ReportStoreTest
         assertThat(c.snomedVersion()).isEqualTo("snomed-5");
         assertThat(c.loincVersion()).isEqualTo("loinc-6");
         assertThat(c.neoplasmVersion()).isEqualTo("neoplasm-7");
+        // PLAN-corej-engine-sdtm-increment-gaps: G-355 and G-350 V3, appended the same way
+        assertThat(c.hgncVersion()).isEqualTo("2026-10-31");
+        assertThat(c.codetables()).isEqualTo("codetable rules SKIPPED: re-seed");
     }
 
 
@@ -259,6 +263,8 @@ class ReportStoreTest
         assertThat(c.snomedVersion()).isNull();
         assertThat(c.loincVersion()).isNull();
         assertThat(c.neoplasmVersion()).isNull();
+        assertThat(c.hgncVersion()).isNull();
+        assertThat(c.codetables()).isNull();
     }
 
 

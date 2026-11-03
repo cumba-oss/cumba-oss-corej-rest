@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.rest.LogbackCapture;
 import net.razorvine.pickle.Pickler;
@@ -92,6 +94,100 @@ class CacheSeedInitializerTest
         seed.setTargetStore(aTargetStore.toString());
         seed.setRefresh(aRefresh);
         return new CacheSeedInitializer(props);
+    }
+
+
+    private static CacheSeedInitializer initializer(Path aFromDir, Path aTargetStore,
+            boolean aRefresh, Path aCodetablesDir)
+    {
+        CorejProperties props = new CorejProperties();
+        CorejProperties.CacheSeed seed = props.getCacheSeed();
+        seed.setEnabled(true);
+        seed.setRepoUri(DEAD_FORGE);
+        seed.setFromDir(aFromDir.toString());
+        seed.setTargetStore(aTargetStore.toString());
+        seed.setRefresh(aRefresh);
+        seed.setCodetablesDir(aCodetablesDir.toString());
+        return new CacheSeedInitializer(props);
+    }
+
+
+    /** A codetables folder holding one synthetic DD-shaped mapping file (no CDISC content). */
+    private static Path codetablesDir(Path aRoot) throws IOException
+    {
+        Path dir = Files.createDirectories(aRoot.resolve("codetables"));
+        CodetableWorkbooks.ddShaped().write(dir.resolve("DD_Codetable_Mapping_2023-06-30.xlsx"));
+        return dir;
+    }
+
+
+    private static CodetableState codetableStateOf(Path aStore) throws IOException
+    {
+        try (MetadataStore opened = MetadataStore.open(aStore))
+        {
+            return opened.codetables().state();
+        }
+    }
+
+
+    /**
+     * G-350 (ENG-D21): {@code corej.cache-seed.codetables-dir} is read into the store's codetables
+     * part at start-up, and the seed's {@code codetables:} lines are logged.
+     */
+    @Test
+    void aConfiguredCodetablesFolderIsSeededIntoTheStore(@TempDir Path root) throws IOException
+    {
+        Path target = root.resolve("metadata-cache.zip");
+        Path folder = codetablesDir(root);
+        CacheSeedInitializer initializer = initializer(pickleDir(root), target, false, folder);
+
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer.run(new DefaultApplicationArguments());
+
+            assertEquals(CodetableState.SEEDED, codetableStateOf(target));
+            List<String> info = log.messagesAt(ch.qos.logback.classic.Level.INFO);
+            assertTrue(
+                    info.stream().anyMatch(m -> m.equals("  store seed, codetables: read 1 "
+                            + "editions from " + folder.toAbsolutePath() + ": DD@2023-06-30")),
+                    info::toString);
+        }
+    }
+
+
+    /**
+     * An existing store is not re-seeded without {@code refresh}, so a codetables folder named for
+     * a store that holds none would never be read: start-up says so and names the remedy, and the
+     * remedy ({@code refresh=true}) seeds the folder.
+     */
+    @Test
+    void aFolderForAnExistingStoreWithoutCodetablesNamesTheRefreshRemedy(@TempDir Path root)
+        throws IOException
+    {
+        Path target = root.resolve("metadata-cache.zip");
+        Path pkl = pickleDir(root);
+        initializer(pkl, target, false).run(new DefaultApplicationArguments());
+        assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target));
+
+        CacheSeedInitializer skipped = initializer(pkl, target, false, codetablesDir(root));
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            skipped.run(new DefaultApplicationArguments());
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertEquals(1, warnings.size(), warnings::toString);
+            assertTrue(
+                    warnings.get(0).contains("holds codetables in state NOT_SEEDED")
+                            && warnings.get(0).contains("corej.cache-seed.refresh=true"),
+                    warnings.get(0));
+        }
+        assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target),
+                "without refresh the existing store is left alone");
+
+        initializer(pkl, target, true, codetablesDir(root)).run(new DefaultApplicationArguments());
+        assertEquals(CodetableState.SEEDED, codetableStateOf(target));
     }
 
 

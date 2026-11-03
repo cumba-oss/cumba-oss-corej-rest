@@ -526,7 +526,7 @@ public class ReportStore
                 text(c, "CT_Declaration_Mismatch"), text(c, "Define_Metadata_Basis"),
                 text(c, "UNII_Version"), text(c, "Med_RT_Version"), text(c, "MedDRA_Version"),
                 text(c, "WHODRUG_Version"), text(c, "SNOMED_Version"), text(c, "LOINC_Version"),
-                text(c, "Neoplasm_Version"));
+                text(c, "Neoplasm_Version"), text(c, "HGNC_Version"), text(c, "Codetables"));
     }
 
 

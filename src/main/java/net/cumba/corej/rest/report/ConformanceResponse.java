@@ -14,6 +14,8 @@ import org.jspecify.annotations.Nullable;
  * JSON-only until 2026-09-26. They are appended, additive, and projected from the stored v1 report
  * by key like every other field, so a report persisted before they existed simply projects
  * {@code null} for them. No {@code API_VERSION} bump (precedent: the two basis fields).
+ * PLAN-corej-engine-sdtm-increment-gaps appends two more the same way: {@code hgncVersion}
+ * ({@code HGNC_Version}, G-355) and {@code codetables} ({@code Codetables}, G-350 V3).
  * </p>
  *
  * <p>
@@ -65,6 +67,12 @@ public record ConformanceResponse(@Schema(
         @Schema(description = "WHODrug dictionary version the run used, if any") @Nullable String whodrugVersion,
         @Schema(description = "SNOMED dictionary version the run used, if any") @Nullable String snomedVersion,
         @Schema(description = "LOINC dictionary version the run used, if any") @Nullable String loincVersion,
-        @Schema(description = "Neoplasm dictionary version the run used, if any") @Nullable String neoplasmVersion)
+        @Schema(description = "Neoplasm dictionary version the run used, if any") @Nullable String neoplasmVersion,
+        @Schema(description = "HGNC dictionary version the run used, if any (G-355: the newest "
+                + "date_modified in the HGNC file)") @Nullable String hgncVersion,
+        @Schema(description = "Present only when a codetable rule SKIPPED because the metadata "
+                + "store's codetables are not seeded or outdated, or hold no edition in force "
+                + "(G-350 V3): names the state and the remedy, re-seed with the codetables "
+                + "folder") @Nullable String codetables)
 {
 }

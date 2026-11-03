@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
 import net.cumba.cdisc.metadata.store.pickle.HttpArchivePickleSource;
@@ -149,6 +150,7 @@ public class CacheSeedInitializer implements ApplicationRunner
                 {
                     LOG.info("Metadata store at {} already exists; skipping seeding "
                             + "(set corej.cache-seed.refresh=true to rebuild it)", target);
+                    warnIfCodetablesNotSeeded(target);
                     publishDefaultIfUnconfigured(target);
                     return;
                 }
@@ -176,8 +178,10 @@ public class CacheSeedInitializer implements ApplicationRunner
                 refresh = true;
             }
             LOG.info("Seeding metadata store at {} …", target);
+            // G-350 (ENG-D21): a configured codetables folder rebuilds the store's codetables
+            // part; without one the existing part is carried forward (refresh drops it).
             StoreSeedOptions options = StoreSeedOptions.of(target).withRefresh(refresh)
-                    .withFetchedAt(Instant.now().toString());
+                    .withFetchedAt(Instant.now().toString()).withCodetablesDir(codetablesDir());
             StoreSeedReport report;
             if (config.isFromApi())
             {
@@ -203,6 +207,8 @@ public class CacheSeedInitializer implements ApplicationRunner
             report.warnings().forEach(w -> LOG.warn("  store seed: {}", w));
             // The summary only counts stale errata; their ids and reasons are the details.
             report.details().forEach(d -> LOG.info("  store seed, detail: {}", d));
+            // G-350 V1 at seed time: what the codetables part now holds, or why it is not seeded.
+            report.codetableLines().forEach(l -> LOG.info("  store seed, {}", l));
             publishDefaultIfUnconfigured(target);
         }
         catch (IOException | RuntimeException e)
@@ -213,6 +219,44 @@ public class CacheSeedInitializer implements ApplicationRunner
             // Errors. Same idiom as the CLI's seedCache.
             LOG.warn("Metadata store seeding failed ({}); continuing without it", e.getMessage(),
                     e);
+        }
+    }
+
+
+    /** The configured codetables folder (G-350), or {@code null} when none is configured. */
+    private @Nullable Path codetablesDir()
+    {
+        String dir = config.getCodetablesDir();
+        return dir == null || dir.isBlank() ? null : Path.of(dir).toAbsolutePath();
+    }
+
+
+    /**
+     * G-350 (V2 for this surface): a codetables folder is configured but the existing store is left
+     * alone (no {@code refresh}) — when the store holds no codetables, or codetables an older build
+     * read, the folder would never be read, so say how to get it read. A store that does not open
+     * is left to the run's own refusal.
+     */
+    private void warnIfCodetablesNotSeeded(Path aTarget)
+    {
+        Path folder = codetablesDir();
+        if (folder == null)
+        {
+            return;
+        }
+        try (MetadataStore opened = MetadataStore.open(aTarget))
+        {
+            CodetableState state = opened.codetables().state();
+            if (state != CodetableState.SEEDED)
+            {
+                LOG.warn("corej.cache-seed.codetables-dir names {} but the metadata store at {}"
+                        + " holds codetables in state {}; set corej.cache-seed.refresh=true for"
+                        + " one start-up to seed them from the folder", folder, aTarget, state);
+            }
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.debug("Metadata store at {} did not open for the codetables check", aTarget, e);
         }
     }
 
