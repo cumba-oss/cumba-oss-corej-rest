@@ -2,11 +2,16 @@ package net.cumba.corej.rest.run;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
+import net.cumba.cdisc.metadata.store.standards.StandardsMetadata;
+import net.cumba.cdisc.metadata.store.standards.StandardsRequest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -55,6 +60,70 @@ class RunLogDebugCaptureTest
         assertThat(lines).anyMatch(l -> l.contains("engine debug line"));
         // The appender is now the single, complete channel: INFO is captured here too.
         assertThat(lines).anyMatch(l -> l.startsWith("INFO") && l.contains("engine info line"));
+    }
+
+
+    /**
+     * Review R2 MED-1: since PLAN-metadata-store-split a run executes the metadata store's and the
+     * study readers' code outside the engine's logger tree, and their lines belong in the run log
+     * too — here the store's real ADaM degrade line, which {@code StandardsMetadata.bind} logs at
+     * INFO for a declared product the store lacks (the run then SKIPs the library-dependent rules,
+     * and the run log is where the user learns why).
+     */
+    @Test
+    void capturesTheMetadataStoresAdamDegradeLine(@TempDir Path aDir) throws IOException
+    {
+        Path file = aDir.resolve("empty-store.zip");
+        new MetadataStoreWriter().productCatalogue(List.of()).publishedCtPackages(List.of())
+                .write(file);
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        capture.begin(lines::add);
+        try (MetadataStore store = MetadataStore.open(file))
+        {
+            assertThat(
+                    StandardsMetadata.bind(store,
+                            StandardsRequest.adam("adamig", "1-3",
+                                    List.of("standards/adam/adamig-1-3"), List.of(), List.of())))
+                                            .isEmpty();
+        }
+        finally
+        {
+            capture.end();
+        }
+        assertThat(lines).anyMatch(l -> l.startsWith("INFO")
+                && l.contains("Metadata store cannot serve the declared ADaM products"));
+    }
+
+
+    /**
+     * Every logger tree a run executes is tapped, at DEBUG too: the engine's, the metadata store's
+     * ({@code cumba-cdisc}) and the study readers' ({@code cumba-datatable}).
+     */
+    @Test
+    void capturesDebugFromEveryTreeARunExecutes()
+    {
+        List<String> trees = List.of("net.cumba.corej.core", "net.cumba.cdisc.metadata.store",
+                "net.cumba.datatable.study");
+        assertThat(RunLogDebugCapture.TAPPED_LOGGERS).containsExactlyElementsOf(trees);
+        List<String> lines = Collections.synchronizedList(new ArrayList<>());
+        capture.begin(lines::add);
+        try
+        {
+            for (String tree : trees)
+            {
+                System.getLogger(tree + ".standards.Probe").log(System.Logger.Level.DEBUG,
+                        "debug line of " + tree);
+            }
+        }
+        finally
+        {
+            capture.end();
+        }
+        for (String tree : trees)
+        {
+            assertThat(lines).filteredOn(l -> l.equals("DEBUG debug line of " + tree)).as(tree)
+                    .hasSize(1);
+        }
     }
 
 
