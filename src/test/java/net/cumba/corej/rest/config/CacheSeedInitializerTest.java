@@ -14,8 +14,11 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStoreFixtures;
+import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.rest.LogbackCapture;
@@ -241,6 +244,37 @@ class CacheSeedInitializerTest
         // the remedy reads the folder, and the next start is silent (no loop)
         initializer(pkl, target, true, folder).run(new DefaultApplicationArguments());
         assertEquals(List.of(), warningsOfAStartWithout(pkl, target, folder));
+    }
+
+
+    /**
+     * Review REV-C L-1: over a store whose codetables a NEWER reader wrote (this build reads them
+     * as not seeded) the WARN says they come from a newer build, and gives no refresh advice —
+     * refresh=true would replace them.
+     */
+    @Test
+    void aNewerReadersPartWarnsWithoutRefreshAdvice(@TempDir Path root) throws IOException
+    {
+        Path target = root.resolve("metadata-cache.zip");
+        Path pkl = pickleDir(root);
+        Path folder = codetablesDir(root);
+        int newer = CodetableFolderReader.REVISION + 1;
+        MetadataStoreFixtures.populatedWriter().codetables(CodetableFixtures.seeded(newer))
+                .write(target);
+        assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target),
+                "premise: this build does not bind a newer reader's part");
+        byte[] before = Files.readAllBytes(target);
+
+        List<String> warnings = warningsOfAStartWithout(pkl, target, folder);
+
+        assertEquals(List.of("corej.cache-seed.codetables-dir names " + folder + " but the"
+                + " codetables of the metadata store at " + target + " were written by a newer"
+                + " build (reader revision " + newer + " > " + CodetableFolderReader.REVISION
+                + "), which this service cannot read: the store's codetables come from that newer"
+                + " build; the folder is not read on this start and start-up seeding leaves them"
+                + " alone"), warnings);
+        assertEquals(-1, java.util.Arrays.mismatch(before, Files.readAllBytes(target)),
+                "the store is left alone");
     }
 
 

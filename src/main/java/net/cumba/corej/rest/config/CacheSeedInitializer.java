@@ -5,6 +5,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.TreeMap;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
@@ -278,6 +279,20 @@ public class CacheSeedInitializer implements ApplicationRunner
         Map<String, String> seededFrom = sourcesOf(part);
         if (state == CodetableState.SEEDED && folderFiles.equals(seededFrom))
         {
+            return;
+        }
+        OptionalInt newer = state == CodetableState.NOT_SEEDED
+                ? CodetableFolderReader.newerReaderRevision(aTarget)
+                : OptionalInt.empty();
+        if (newer.isPresent())
+        {
+            // Review REV-C L-1: this build reads a part a NEWER reader wrote as not seeded, and
+            // refresh=true would replace it - so no refresh advice, only what is the case.
+            LOG.warn("corej.cache-seed.codetables-dir names {} but the codetables of the metadata"
+                    + " store at {} were written by a newer build (reader revision {} > {}), which"
+                    + " this service cannot read: the store's codetables come from that newer build;"
+                    + " the folder is not read on this start and start-up seeding leaves them"
+                    + " alone", folder, aTarget, newer.getAsInt(), CodetableFolderReader.REVISION);
             return;
         }
         if (state == CodetableState.NOT_SEEDED && folderFiles.isEmpty())

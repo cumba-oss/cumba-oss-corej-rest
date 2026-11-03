@@ -306,7 +306,9 @@ and into an existing store only with `corej.cache-seed.refresh=true`: adding or 
 WARNs (and says the folder is not read on this start) when the store's codetables are not seeded or
 outdated, or when the folder's recognised files differ from the ones the store was seeded from. The
 store records those files by name and SHA-256, not the folder path, so the same path with added,
-removed or replaced files is noticed too. With seeding disabled nothing at start-up reads the
+removed or replaced files is noticed too. Codetables a NEWER build wrote (a higher reader revision)
+read as not seeded here; start-up then WARNs that they come from that newer build and gives no
+refresh advice, since a refresh would replace them. With seeding disabled nothing at start-up reads the
 folder, and `GET /api/meta/store-status` names `corej.cache-seed.enabled=true` in its remedy. Keep earlier codetable editions in the folder: only editions dated on or before the
 bound CT apply.
 
