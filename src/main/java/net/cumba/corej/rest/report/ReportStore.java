@@ -29,6 +29,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.util.DefaultIndenter;
+import tools.jackson.core.util.DefaultPrettyPrinter;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -64,6 +66,14 @@ public class ReportStore
     private final JsonMapper mapper = JsonMapper.builder()
             .disable(tools.jackson.databind.DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
             .build();
+
+    /**
+     * The run log's pretty printer: Jackson's default with a {@code \n} object indenter, so the
+     * downloaded log has the same bytes on every host (the default ends lines with the JVM's line
+     * separator, {@code \r\n} on Windows).
+     */
+    private static final DefaultPrettyPrinter LOG_PRINTER = new DefaultPrettyPrinter()
+            .withObjectIndenter(new DefaultIndenter("  ", "\n"));
 
     private final Duration ttl;
 
@@ -300,12 +310,14 @@ public class ReportStore
     // ------------------------------------------------------------------
 
 
-    /** Persist a run's execution log next to its report (pretty-printed, human-readable JSON). */
+    /**
+     * Persist a run's execution log next to its report (pretty-printed, human-readable JSON,
+     * {@code \n} line ends on every host).
+     */
     public void persistLog(String runId, RunLog log) throws IOException
     {
         Files.writeString(logFileFor(runId),
-                mapper.writerWithDefaultPrettyPrinter().writeValueAsString(log),
-                StandardCharsets.UTF_8);
+                mapper.writer().with(LOG_PRINTER).writeValueAsString(log), StandardCharsets.UTF_8);
     }
 
 
