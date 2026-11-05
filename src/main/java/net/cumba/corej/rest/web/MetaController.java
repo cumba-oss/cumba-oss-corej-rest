@@ -151,7 +151,10 @@ public class MetaController
                     + "(SEEDED), lacks them (NOT_SEEDED) or holds a part an older reader wrote "
                     + "(OUTDATED): the codetable rules SKIP with \"re-seed\" until the store is "
                     + "seeded with corej.cache-seed.codetables-dir (start-up seeding needs "
-                    + "corej.cache-seed.enabled=true). UNKNOWN when no store is configured, or "
+                    + "corej.cache-seed.enabled=true). NOT_SEEDED also when a newer build wrote "
+                    + "the part: this build does not read it and leaves it alone (readerRevision "
+                    + "and the line name that build's reader revision; the rules SKIP saying so). "
+                    + "UNKNOWN when no store is configured, or "
                     + "when the configured store file does not exist (the line says which).")
     public StoreStatus storeStatus()
     {
@@ -436,8 +439,9 @@ public class MetaController
      *            the V1 line, e.g. {@code Codetables: seeded (DD@2023-06-30; reader revision 1)}
      */
     @Schema(description = "The metadata store's codetables part (G-350)")
-    public record StoreStatus(@Schema(description = "SEEDED, NOT_SEEDED (re-seed with "
-            + "corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true), OUTDATED (an "
+    public record StoreStatus(@Schema(description = "SEEDED, NOT_SEEDED (no part: re-seed with "
+            + "corej.cache-seed.codetables-dir and corej.cache-seed.refresh=true; or a part a newer "
+            + "build wrote, which this build does not read and leaves alone), OUTDATED (an "
             + "older reader wrote it: re-seed) or UNKNOWN (no store configured, or the configured "
             + "store file does not exist)", allowableValues =
     {
@@ -504,6 +508,18 @@ public class MetaController
             CodetableState state = aCodetables.state();
             if (!(aCodetables instanceof StoredCodetables.Seeded seeded))
             {
+                // PLAN-engine-corpus-unowned-gaps UG-4 (U-12): a part a newer build wrote is not
+                // "not seeded" — re-seeding is no remedy here; readerRevision is that part's, as
+                // the field's description says
+                java.util.OptionalInt newer = aCodetables.newerReaderRevision();
+                if (newer.isPresent())
+                {
+                    return new StoreStatus(state.name(), List.of(), newer.getAsInt(),
+                            "Codetables: written by a newer build (reader revision "
+                                    + newer.getAsInt() + " > "
+                                    + net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader.REVISION
+                                    + "); this build does not read them and leaves them alone");
+                }
                 return new StoreStatus(state.name(), List.of(), 0,
                         "Codetables: not seeded: " + reseedRemedy(aSeedingEnabled));
             }

@@ -16,6 +16,7 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
+import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
@@ -295,6 +296,37 @@ class MetaControllerTest
         assertThat(st.codetables()).isEqualTo("NOT_SEEDED");
         assertThat(st.editions()).isEmpty();
         assertThat(st.line()).contains("corej.cache-seed.codetables-dir");
+    }
+
+
+    /**
+     * {@code PLAN-engine-corpus-unowned-gaps} UG-4 (U-12): a part a newer build's reader wrote is
+     * NOT_SEEDED (this build does not bind it) but is never worded "not seeded": the line names
+     * both revisions and offers no re-seed, and {@code readerRevision} is the part's.
+     */
+    @Test
+    void aPartOfANewerBuildIsNamedNotOfferedAReseed()
+    {
+        int newer = CodetableFolderReader.REVISION + 1;
+        for (boolean seeding : new boolean[]
+        {
+                false, true
+        })
+        {
+            MetaController.StoreStatus st = MetaController.StoreStatus
+                    .of(StoredCodetables.fromNewerReader(newer), seeding);
+            assertThat(st.codetables()).isEqualTo("NOT_SEEDED");
+            assertThat(st.readerRevision()).isEqualTo(newer);
+            assertThat(st.editions()).isEmpty();
+            assertThat(st.line()).isEqualTo("Codetables: written by a newer build (reader revision "
+                    + newer + " > " + CodetableFolderReader.REVISION
+                    + "); this build does not read them and leaves them alone");
+        }
+        // the control: no part is still "not seeded" with its remedy, revision 0
+        MetaController.StoreStatus none = MetaController.StoreStatus
+                .of(StoredCodetables.notSeeded(), true);
+        assertThat(none.readerRevision()).isZero();
+        assertThat(none.line()).startsWith("Codetables: not seeded: re-seed");
     }
 
 

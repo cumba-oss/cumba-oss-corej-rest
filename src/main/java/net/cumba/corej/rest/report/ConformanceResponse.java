@@ -73,6 +73,7 @@ public record ConformanceResponse(@Schema(
         @Schema(description = "Present only when a codetable rule SKIPPED because the metadata "
                 + "store's codetables are not seeded or outdated, or hold no edition in force "
                 + "(G-350 V3): names the state and the remedy, re-seed with the codetables "
-                + "folder") @Nullable String codetables)
+                + "folder; or were written by a newer build (\"... written by a newer build "
+                + "(reader revision n > m)\"), which this build does not read") @Nullable String codetables)
 {
 }
