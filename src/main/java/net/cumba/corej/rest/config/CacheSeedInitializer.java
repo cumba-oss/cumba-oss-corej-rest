@@ -190,6 +190,9 @@ public class CacheSeedInitializer implements ApplicationRunner
             StoreSeedReport report;
             if (config.isFromApi())
             {
+                // every request goes to the Library: no response cache, so CDISC_API_CACHE is
+                // read by no seed (PLAN-feature-seed-from-cdisc-api SC-Q7); a non-https
+                // CDISC_API_URL is refused by the seed, caught below like any seed failure
                 CdiscLibraryAccess access = CdiscLibraryAccess.openIfConfigured().orElse(null);
                 if (access == null)
                 {
