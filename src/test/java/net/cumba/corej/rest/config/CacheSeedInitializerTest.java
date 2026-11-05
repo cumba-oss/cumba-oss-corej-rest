@@ -650,6 +650,80 @@ class CacheSeedInitializerTest
 
 
     /**
+     * T2 review H1 of PLAN-feature-seed-from-cdisc-api: a configured key carrying an invisible
+     * character (U+200B, U+FEFF) is refused before any request; startup continues, the WARN names
+     * the refusal, and no log event - message or stack trace - holds any part of the key. Before,
+     * the JDK's HTTP client refused the header with the whole key in its message, which this WARN
+     * logged with its trace. The https base URL points at a port nothing listens on. Fake keys
+     * only.
+     */
+    @Test
+    void fromApiWithAnInvisibleCharacterInTheKeyLogsNoPartOfIt(@TempDir Path root)
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                System.getenv("CDISC_API_KEY") == null && System.getenv("CDISC_API_URL") == null,
+                "the environment's key or URL would override the test's");
+        String savedKey = System.getProperty("cdisc.library.api.key");
+        String savedUrl = System.getProperty("cdisc.library.api.url");
+        System.setProperty("cdisc.library.api.url", "https://127.0.0.1:1/api/");
+        try
+        {
+            for (String key : new String[]
+            {
+                    "SENTINEL-HEAD\u200BSENTINEL-TAIL", "\uFEFFSENTINEL-HEAD-SENTINEL-TAIL"
+            })
+            {
+                System.setProperty("cdisc.library.api.key", key);
+                CorejProperties props = new CorejProperties();
+                props.getCacheSeed().setEnabled(true);
+                props.getCacheSeed().setRepoUri(DEAD_FORGE);
+                props.getCacheSeed().setFromApi(true);
+                props.getCacheSeed().setTargetStore(root.resolve("metadata-cache.zip").toString());
+                try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                        ch.qos.logback.classic.Level.TRACE))
+                {
+                    assertDoesNotThrow(() -> new CacheSeedInitializer(props)
+                            .run(new DefaultApplicationArguments()));
+
+                    List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+                    assertEquals(1, warnings.size(), warnings.toString());
+                    assertTrue(warnings.get(0).startsWith("Metadata store seeding failed ("),
+                            warnings.toString());
+                    assertTrue(warnings.get(0).contains("visible ASCII"), warnings.toString());
+                    for (ch.qos.logback.classic.spi.ILoggingEvent e : log.events())
+                    {
+                        String trace = e.getThrowableProxy() == null ? ""
+                                : ch.qos.logback.classic.spi.ThrowableProxyUtil
+                                        .asString(e.getThrowableProxy());
+                        assertFalse((e.getFormattedMessage() + trace).contains("SENTINEL"),
+                                e.getFormattedMessage());
+                    }
+                }
+                assertFalse(Files.exists(root.resolve("metadata-cache.zip")));
+            }
+        }
+        finally
+        {
+            restoreProperty("cdisc.library.api.key", savedKey);
+            restoreProperty("cdisc.library.api.url", savedUrl);
+        }
+    }
+
+
+    private static void restoreProperty(String aName, @Nullable String aSaved)
+    {
+        if (aSaved == null)
+        {
+            System.clearProperty(aName);
+        }
+        else
+        {
+            System.setProperty(aName, aSaved);
+        }
+    }
+
+
+    /**
      * Without a {@code target-store} the engine's configured store is seeded: the same file the
      * engine will read.
      */
