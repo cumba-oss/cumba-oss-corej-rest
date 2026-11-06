@@ -55,7 +55,8 @@ public final class RuleDefsAssembler
 
 
     /**
-     * Serializes the run's rule definitions to a JSON string.
+     * Serializes the run's rule definitions to a JSON string, pretty-printed with {@code \n} line
+     * ends on every host ({@link LfPrettyPrinter}).
      *
      * @param result
      *            the engine result (its source {@code rules()} and {@code generatedRules()})
@@ -112,7 +113,7 @@ public final class RuleDefsAssembler
         {
             root.set(e.getKey(), e.getValue());
         }
-        return root.toPrettyString();
+        return MAPPER.writer().with(LfPrettyPrinter.INSTANCE).writeValueAsString(root);
     }
 
 
