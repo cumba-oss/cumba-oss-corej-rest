@@ -743,6 +743,48 @@ class StudyValidationCheckRunnerTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511, EP-Q1 (a)): the request's declared
+     * collected-date convention reaches the engine params; absent, the run reads the house
+     * convention ({@code CollectedDateTokens.DEFAULT}) exactly as before.
+     */
+    @Test
+    void mapsTheDeclaredCollectedDateConvention()
+    {
+        List<String> spanish = List.of("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO",
+                "SEP", "OCT", "NOV", "DIC");
+        CheckRunRequest declared = new CheckRunRequest(null, null, null, null, null, null, null,
+                null, null, null, List.of(), null, RULE_PACKAGES,
+                new CollectedDateDeclaration(List.of(spanish), List.of("dd.mm.yyyy")));
+        StudyValidationParams p = StudyValidationCheckRunner.buildParams(run(declared), session);
+        assertThat(p.collectedDateTokens().monthNames()).containsExactly(spanish);
+        assertThat(p.collectedDateTokens().layouts())
+                .extracting(net.cumba.corej.core.expr.eval.CollectedDateLayout::spelling)
+                .containsExactly("DD.MM.YYYY");
+        assertThat(p.collectedDateTokens().day())
+                .isEqualTo(net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT.day());
+        StudyValidationParams house = StudyValidationCheckRunner.buildParams(
+                run(withRulePackages(
+                        new CheckRunRequest(null, null, null, null, null, null, null, null, null))),
+                session);
+        assertThat(house.collectedDateTokens())
+                .isEqualTo(net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT);
+    }
+
+
+    /** P6 (G-511): a declaration the engine refuses is a 400 naming {@code collectedDates}. */
+    @Test
+    void validateRejectsAnUnusableCollectedDateDeclaration()
+    {
+        CheckRunRequest req = new CheckRunRequest(null, null, null, null, null, null, null, null,
+                null, null, List.of(), null, RULE_PACKAGES,
+                new CollectedDateDeclaration(List.of(), List.of("DD MM YYYY")));
+        assertThatThrownBy(() -> StudyValidationCheckRunner.validate(req, session))
+                .isInstanceOf(BadRunRequestException.class).hasMessageContaining("'collectedDates'")
+                .hasMessageContaining("DD MM YYYY");
+    }
+
+
     @Test
     void mapsMultipleRulesFiles() throws Exception
     {

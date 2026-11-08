@@ -7,6 +7,7 @@ import java.util.Locale;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
+import net.cumba.corej.core.expr.eval.CollectedDateTokens;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.report.LibraryValidator;
 import net.cumba.corej.core.run.ProgressListener;
@@ -243,6 +244,10 @@ public class StudyValidationCheckRunner implements CheckRunner
             throw new BadRunRequestException(
                     "'severityThreshold' expects one of Reject, Error, Warning, Info — got: Notice");
         }
+        // PLAN-corej-engine-pack-l-gaps P6 (G-511): a declared collected-date convention the
+        // engine refuses (a table not of 12 names, a name naming two months, a layout outside the
+        // vocabulary) is a REQUEST error too — a 400 here, never a failed run after the 201
+        collectedDateTokens(req);
         // An unresolvable metadataProducts token is a REQUEST error: reject it here with a
         // 400 like every other malformed field, not asynchronously on the run worker after a
         // 201. The resolution below is the same choke point buildParams later calls with the
@@ -304,6 +309,35 @@ public class StudyValidationCheckRunner implements CheckRunner
     }
 
 
+    /**
+     * The run's collected-date convention: the request's {@code collectedDates} declaration, or the
+     * house convention when it declares none. One method for {@code validate} (the 400) and
+     * {@code buildParams} (the run), so the two cannot disagree.
+     *
+     * @param req
+     *            the request
+     * @return the convention the engine reads collected dates by
+     * @throws BadRunRequestException
+     *             when the engine refuses the declaration, naming the field
+     */
+    static CollectedDateTokens collectedDateTokens(CheckRunRequest req)
+    {
+        CollectedDateDeclaration declared = req.collectedDates();
+        if (declared == null)
+        {
+            return CollectedDateTokens.DEFAULT;
+        }
+        try
+        {
+            return declared.toTokens();
+        }
+        catch (IllegalArgumentException e)
+        {
+            throw new BadRunRequestException("'collectedDates': " + e.getMessage(), e);
+        }
+    }
+
+
     /** Map a (validated) request + session onto engine params. */
     static StudyValidationParams buildParams(CheckRun run, Session session)
     {
@@ -356,6 +390,9 @@ public class StudyValidationCheckRunner implements CheckRunner
                 // service-level default for it — the threshold decides which findings exist, so it
                 // is stated by the caller who will read the report, never ambiently configured.
                 .severityThreshold(req.severityThreshold())
+                // P6 (G-511): the study's declared month names and layouts; null = the house
+                // convention (the unknown-part tokens keep their lenient defaults)
+                .collectedDateTokens(collectedDateTokens(req))
                 // F2: the deployment's explicitly named store (configuredRunStore) travels on the
                 // params channel — the factory's top tier, above CDISC_METADATA_STORE. The seed
                 // target and the run's store are the same file by construction; seeding one and

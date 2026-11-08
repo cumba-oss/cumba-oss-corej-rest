@@ -108,6 +108,25 @@ class OpenApiDocTest
 
 
     /**
+     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511): the request's {@code collectedDates} — the
+     * study's declared month names and layouts — is published, so a client (and the SPA's
+     * hand-mirrored {@code openapi.snapshot.json} in {@code cumba-corej-web}) can send it.
+     */
+    @Test
+    void collectedDatesIsPublishedOnTheRunRequest() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andExpect(
+                jsonPath("$.components.schemas.CheckRunRequest.properties.collectedDates").exists())
+                .andExpect(jsonPath(
+                        "$.components.schemas.CollectedDateDeclaration.properties.monthNames.type")
+                                .value("array"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CollectedDateDeclaration.properties.layouts.description")
+                                .value(org.hamcrest.Matchers.containsString("DD.MM.YYYY")));
+    }
+
+
+    /**
      * PLAN-finding-values-record-level-only (owner Q-B, 2026-10-05): the findings row carries the
      * name-only columns as their own field. The SPA's {@code schema.d.ts} is generated from the
      * committed {@code openapi.snapshot.json} (in {@code cumba-corej-web}), so this pins the served

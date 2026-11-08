@@ -328,6 +328,51 @@ class CheckApiTest
     }
 
 
+    /**
+     * {@code PLAN-corej-engine-pack-l-gaps} P6 (G-511, EP-Q1 (a)): the request declares the study's
+     * collected-date convention — month-name tables and layouts — and the queued run carries it.
+     */
+    @Test
+    void startWithCollectedDatesCarriesTheDeclarationToTheRun() throws Exception
+    {
+        String runId = startCheck(createSession(),
+                "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],"
+                        + "\"collectedDates\":{\"monthNames\":[[\"ENE\",\"FEB\",\"MAR\",\"ABR\","
+                        + "\"MAY\",\"JUN\",\"JUL\",\"AGO\",\"SEP\",\"OCT\",\"NOV\",\"DIC\"]],"
+                        + "\"layouts\":[\"DD.MM.YYYY\"]}}");
+        net.cumba.corej.rest.run.CollectedDateDeclaration declared = runRegistry.get(runId)
+                .request().collectedDates();
+        assertEquals(List.of(List.of("ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP",
+                "OCT", "NOV", "DIC")), declared.monthNames());
+        assertEquals(List.of("DD.MM.YYYY"), declared.layouts());
+    }
+
+
+    /**
+     * P6 (G-511): a declaration the engine refuses — a table of eleven names, a layout outside the
+     * vocabulary, a name naming two months — is a 400 naming the field, never a failed run after
+     * the 201.
+     */
+    @Test
+    void startWithAnUnusableCollectedDateDeclarationReturns400NamingTheField() throws Exception
+    {
+        for (String declaration : List.of(
+                "{\"monthNames\":[[\"ENE\",\"FEB\",\"MAR\",\"ABR\",\"MAY\",\"JUN\",\"JUL\","
+                        + "\"AGO\",\"SEP\",\"OCT\",\"NOV\"]]}",
+                "{\"layouts\":[\"DD-MM-YY\"]}",
+                "{\"monthNames\":[[\"ENE\",\"FEB\",\"MAR\",\"ABR\",\"MAY\",\"JUN\",\"JUL\","
+                        + "\"AGO\",\"SEP\",\"OCT\",\"DIC\",\"NOV\"]]}"))
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", createSession())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"collectedDates\":"
+                            + declaration + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("collectedDates")));
+        }
+    }
+
+
     @Test
     void startReferencingUnknownFileReturns400() throws Exception
     {

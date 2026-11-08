@@ -66,7 +66,11 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
                 + "rule files instead; the two are unioned. The selected packages declare the "
                 + "CDISC Library standards the run resolves metadata against, which is why this "
                 + "replaced the removed 'standard' and 'version' fields.",
-                requiredMode = Schema.RequiredMode.REQUIRED) List<String> rulesPackages){
+                requiredMode = Schema.RequiredMode.REQUIRED) List<String> rulesPackages,
+        @Schema(description = "The study's declared collected-date convention (optional): "
+                + "month names in the local language and further collected layouts, read beside "
+                + "DD-MON-YYYY and the English month abbreviations. Null (the default) reads the "
+                + "house convention only.") @Nullable CollectedDateDeclaration collectedDates){
 
     public CheckRunRequest
     {
@@ -78,6 +82,51 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
         datasetFilter = datasetFilter == null ? List.of() : List.copyOf(datasetFilter);
         metadataProducts = metadataProducts == null ? List.of() : List.copyOf(metadataProducts);
         rulesPackages = rulesPackages == null ? List.of() : List.copyOf(rulesPackages);
+    }
+
+
+    /**
+     * The request without a declared collected-date convention
+     * ({@code PLAN-corej-engine-pack-l-gaps} P6: {@code collectedDates} is {@code null}, the house
+     * convention). Keeps the positional callers of the thirteen fields working.
+     *
+     * @param useCase
+     *            the run's use case (one code; blank = none)
+     * @param defineXmlFilename
+     *            an uploaded define.xml to use as the metadata overlay
+     * @param referenceDataFilenames
+     *            uploaded files to load as reference libraries
+     * @param defineVersion
+     *            explicit Define-XML version
+     * @param includeRules
+     *            rule-id include filter
+     * @param excludeRules
+     *            rule-id exclude filter
+     * @param rulesFilenames
+     *            uploaded rule-package files
+     * @param datasetFilter
+     *            dataset/domain restriction
+     * @param ruleThreads
+     *            rule worker threads per dataset
+     * @param maxErrorsPerRule
+     *            findings materialised per rule, or {@code null} for the service default
+     * @param metadataProducts
+     *            the ordered CDISC Library products consulted for metadata
+     * @param severityThreshold
+     *            the weakest check level evaluated, or {@code null} for Warning
+     * @param rulesPackages
+     *            the rule packages to run
+     */
+    public CheckRunRequest(String useCase, String defineXmlFilename,
+            List<String> referenceDataFilenames, String defineVersion, List<String> includeRules,
+            List<String> excludeRules, List<String> rulesFilenames, List<String> datasetFilter,
+            Integer ruleThreads, @Nullable Integer maxErrorsPerRule, List<String> metadataProducts,
+            net.cumba.datatable.report.@Nullable Severity severityThreshold,
+            List<String> rulesPackages)
+    {
+        this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
+                excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
+                metadataProducts, severityThreshold, rulesPackages, null);
     }
 
 
@@ -111,6 +160,6 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
     {
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, null, List.of(), null,
-                List.of());
+                List.of(), null);
     }
 }
