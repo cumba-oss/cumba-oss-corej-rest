@@ -373,6 +373,49 @@ class CheckApiTest
     }
 
 
+    /**
+     * T2 O-L4 / O-L5 ({@code PLAN-corej-engine-pack-l-gaps}): a key {@code collectedDates} does not
+     * know (a typo such as {@code monthName}) is refused with a 400 naming it, never ignored into
+     * the house convention and a 201 — as the CLI refuses an unknown option; and a {@code null}
+     * inside one of its lists is a 400 naming {@code collectedDates}, not the generic unreadable-
+     * body answer.
+     */
+    @Test
+    void startWithAnUnknownKeyInsideCollectedDatesReturns400NamingIt() throws Exception
+    {
+        String session = createSession();
+        mvc.perform(
+                post("/api/sessions/{id}/checks", session).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"collectedDates\":"
+                                + "{\"monthName\":[[\"ENE\"]],\"layouts\":[\"DD.MM.YYYY\"]}}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("collectedDates")))
+                .andExpect(jsonPath("$.detail", containsString("'monthName'")));
+    }
+
+
+    /** T2 O-L5: a {@code null} inside a {@code collectedDates} list is a 400 naming the field. */
+    @Test
+    void startWithANullInsideCollectedDatesReturns400NamingIt() throws Exception
+    {
+        String session = createSession();
+        for (String declaration : List
+                .of("{\"layouts\":[\"DD.MM.YYYY\",null]}",
+                        "{\"monthNames\":[[\"ENE\",\"FEB\",\"MAR\",\"ABR\",\"MAY\",\"JUN\",\"JUL\","
+                                + "\"AGO\",\"SEP\",\"OCT\",\"NOV\",null]]}",
+                        "{\"monthNames\":[null]}"))
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", session)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"collectedDates\":"
+                            + declaration + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("collectedDates")))
+                    .andExpect(jsonPath("$.detail", containsString("null")));
+        }
+    }
+
+
     @Test
     void startReferencingUnknownFileReturns400() throws Exception
     {

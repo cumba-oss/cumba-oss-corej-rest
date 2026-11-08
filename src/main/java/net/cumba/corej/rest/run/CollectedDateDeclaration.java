@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import net.cumba.corej.core.expr.eval.CollectedDateTokens;
+import tools.jackson.databind.annotation.JsonDeserialize;
 
 /**
  * The study's declared collected-date convention of a check run ({@code PLAN-corej-engine-pack-
@@ -19,11 +20,18 @@ import net.cumba.corej.core.expr.eval.CollectedDateTokens;
  * keeps their lenient defaults ({@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13).
  * </p>
  *
+ * <p>
+ * Read strictly ({@link CollectedDateDeclarationDeserializer}, T2 O-L4 / O-L5): an unknown key, a
+ * {@code null} inside a list or a value of the wrong shape is a 400 naming {@code collectedDates},
+ * never ignored into the house convention.
+ * </p>
+ *
  * @param monthNames
  *            month-name tables, each twelve names, January first
  * @param layouts
  *            declared collected layouts
  */
+@JsonDeserialize(using = CollectedDateDeclarationDeserializer.class)
 @Schema(description = "The study's declared collected-date convention, read beside the house "
         + "convention (DD-MON-YYYY, English month abbreviations) by date(x, format=...), the date "
         + "predicates' format= and date_from_parts. Absent: the house convention only. A value "
