@@ -32,6 +32,7 @@ public final class CollectedDateDeclarationDeserializer
     /** The longest stretch of an unknown key quoted back in the 400. */
     private static final int MAX_QUOTED = 64;
 
+    /** The deserializer Jackson instantiates for {@link CollectedDateDeclaration}. */
     public CollectedDateDeclarationDeserializer()
     {
         super(CollectedDateDeclaration.class);
