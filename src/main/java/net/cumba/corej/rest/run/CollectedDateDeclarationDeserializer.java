@@ -109,8 +109,11 @@ public final class CollectedDateDeclarationDeserializer
     }
 
 
-    /** The key as quoted back: its printable characters, at most {@value #MAX_QUOTED}. */
-    private static String quoted(String key)
+    /**
+     * The key as quoted back: its printable characters, at most {@value #MAX_QUOTED} — shared with
+     * {@link CheckRunRequestKeys}, which quotes a top-level key the same way.
+     */
+    static String quoted(String key)
     {
         StringBuilder out = new StringBuilder();
         key.codePoints().filter(c -> !Character.isISOControl(c)).limit(MAX_QUOTED)

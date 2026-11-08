@@ -394,6 +394,39 @@ class CheckApiTest
     }
 
 
+    /**
+     * T2fix2 ({@code PLAN-corej-engine-pack-l-gaps}, confirmation look; ruled, veto-able): a
+     * top-level key the check run request does not know — a typo such as {@code rulesPackage}, the
+     * removed {@code standard}, a field another version may add — is refused with a 400 naming it,
+     * as a key inside {@code collectedDates} is; the server's lenient reader used to ignore it and
+     * start the run (201) without what the client asked for. A key is matched exactly (JSON is
+     * case-sensitive). Every client sends schema fields only (corej-web's typed body, the CLI's
+     * {@code --remote} request), verified before the tightening.
+     */
+    @Test
+    void startWithAnUnknownTopLevelKeyReturns400NamingIt() throws Exception
+    {
+        String session = createSession();
+        for (String key : List.of("rulesPackage", "standard", "RulesPackages"))
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", session)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"" + key
+                            + "\":[\"cdisc-sdtmig-3-4\"]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("'" + key + "'")))
+                    .andExpect(jsonPath("$.detail", containsString("check run request")));
+        }
+        // the key is quoted printable and bounded, as inside collectedDates
+        String longKey = "x".repeat(100) + "\\u0007";
+        mvc.perform(post("/api/sessions/{id}/checks", session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"" + longKey + "\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("'" + "x".repeat(64) + "...'")));
+    }
+
+
     /** T2 O-L5: a {@code null} inside a {@code collectedDates} list is a 400 naming the field. */
     @Test
     void startWithANullInsideCollectedDatesReturns400NamingIt() throws Exception

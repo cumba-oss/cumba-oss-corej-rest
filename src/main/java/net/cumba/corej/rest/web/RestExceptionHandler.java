@@ -4,6 +4,7 @@ import java.io.UncheckedIOException;
 import net.cumba.corej.rest.report.ReportWriterUnavailableException;
 import net.cumba.corej.rest.report.V2ReportFormatException;
 import net.cumba.corej.rest.run.BadRunRequestException;
+import net.cumba.corej.rest.run.CheckRunRequestKeys;
 import net.cumba.corej.rest.run.CollectedDateDeclarationDeserializer;
 import net.cumba.corej.rest.run.RuleDefinitionNotFoundException;
 import net.cumba.corej.rest.run.RunConflictException;
@@ -91,7 +92,8 @@ public class RestExceptionHandler
     /**
      * Answers a request body that cannot be read or parsed with HTTP 400. The parser's message is
      * not echoed; the detail is a fixed text — except a refused {@code collectedDates} value, whose
-     * detail names the field and our own reason (T2 O-L4 / O-L5).
+     * detail names the field and our own reason (T2 O-L4 / O-L5), and a top-level key the check run
+     * request does not know, whose detail names the key and the keys it knows (T2fix2).
      *
      * @param ex
      *            the unreadable-body exception (unused beyond selecting this handler)
@@ -109,6 +111,11 @@ public class RestExceptionHandler
             {
                 return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,
                         "'collectedDates': " + refused.reason());
+            }
+            // T2fix2: a top-level key the check run request does not know is named the same way
+            if (t instanceof CheckRunRequestKeys.UnknownKeyException unknown)
+            {
+                return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, unknown.detail());
             }
         }
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST,

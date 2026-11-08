@@ -23,6 +23,13 @@ import org.jspecify.annotations.Nullable;
  * The field's {@code @Schema} text is deliberately left as it is: changing it changes the OpenAPI
  * document, which the web SPAs' generated types are checked against.
  * </p>
+ *
+ * <p>
+ * Read strictly at the top level ({@link CheckRunRequestKeys},
+ * {@code PLAN-corej-engine-pack-l-gaps} T2fix2): a key that is none of these components is a 400
+ * naming it, never ignored — as a key inside {@code collectedDates} is
+ * ({@link CollectedDateDeclarationDeserializer}). The OpenAPI document is unchanged.
+ * </p>
  */
 @Schema(description = "Parameters for a check run over a session's staged files")
 public record CheckRunRequest(@Schema(description = "TIG use case (optional)") String useCase,
