@@ -52,7 +52,9 @@ public class InfoController
      * The check-run request keys this server reads that a client asks for (CDC-D1), dotted for a
      * key inside another. ⛔ Each names a real key: the part before a {@code .} is a
      * {@code CheckRunRequest} component, the part after it a component of that component's record
-     * type ({@code InfoControllerTest}); a name is permanent, as a client matches it literally.
+     * type ({@code InfoControllerTest}) and a key its strict reader knows
+     * ({@code CollectedDateCapabilitiesTest}); a name is permanent, as a client matches it
+     * literally.
      */
     static final List<String> CAPABILITIES = List.of("collectedDates.monthNames",
             "collectedDates.layouts", "collectedDates.unknownTokens", "datasetDomains",
