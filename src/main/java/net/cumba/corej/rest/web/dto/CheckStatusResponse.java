@@ -49,12 +49,16 @@ public record CheckStatusResponse(@Schema(description = "Check-run id") String c
         // SUCCEEDED → the authoritative count (held independently of the in-memory result, so it
         // survives a restore from disk); RUNNING → the live running tally over finished datasets;
         // PENDING/FAILED/CANCELLED → no count.
+        // The status is read ONCE (D6 T2 lane B L1): the run's state is volatile and a poll racing
+        // RUNNING → FAILED would otherwise report status RUNNING with a failureKind, breaking
+        // "null unless FAILED", or a count that does not belong to the reported status.
+        RunStatus status = run.status();
         Integer findingCount;
-        if (run.status() == RunStatus.SUCCEEDED)
+        if (status == RunStatus.SUCCEEDED)
         {
             findingCount = run.findingCount();
         }
-        else if (run.status() == RunStatus.RUNNING)
+        else if (status == RunStatus.RUNNING)
         {
             findingCount = run.findingsSoFar();
         }
@@ -64,9 +68,9 @@ public record CheckStatusResponse(@Schema(description = "Check-run id") String c
         }
         // createdAt is set at construction (Instant.now()) and never null, so its ISO form is
         // always present; startedAt/finishedAt may be null until the run reaches that stage.
-        return new CheckStatusResponse(run.id(), run.sessionId(), sessionName, run.status(),
+        return new CheckStatusResponse(run.id(), run.sessionId(), sessionName, status,
                 run.totalDatasets(), run.processedDatasets(), run.rulesExecuted(), findingCount,
-                run.failureMessage(), run.status() == RunStatus.FAILED ? run.failureKind() : null,
+                run.failureMessage(), status == RunStatus.FAILED ? run.failureKind() : null,
                 Objects.requireNonNull(iso(run.createdAt())), iso(run.startedAt()),
                 iso(run.finishedAt()));
     }

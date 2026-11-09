@@ -772,7 +772,7 @@ class RunExecutorTest
         List<Case> cases = List.of(
                 new Case(new net.cumba.corej.core.run.StudyValidationException(
                         "library contains no datasets."), FailureKind.INPUT),
-                new Case(new BadRunRequestException("Unknown CT package: sdtmct-1999-01-01"),
+                new Case(new BadRunRequestException("'ruleThreads' must be >= 1"),
                         FailureKind.INPUT),
                 new Case(new IllegalStateException("engine broke"), FailureKind.EXECUTION),
                 new Case(new IOException("disk full"), FailureKind.EXECUTION));

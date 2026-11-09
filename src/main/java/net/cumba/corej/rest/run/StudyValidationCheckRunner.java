@@ -260,16 +260,7 @@ public class StudyValidationCheckRunner implements CheckRunner
         // logic. An omitted/empty list stays legal whenever a rules package is selected -
         // the packages' declared standards supply the products (R7); the file-only shape
         // was already rejected above (V4).
-        try
-        {
-            resolveMetadataProducts(req, aMetadataStore);
-        }
-        catch (IllegalArgumentException e)
-        {
-            String message = e.getMessage();
-            throw new BadRunRequestException(
-                    message != null ? message : "invalid 'metadataProducts'", e);
-        }
+        resolveRequestedMetadataProducts(req, aMetadataStore);
         requireSessionFile(session, req.defineXmlFilename(), "defineXmlFilename");
         for (String name : req.rulesFilenames())
         {
@@ -311,6 +302,36 @@ public class StudyValidationCheckRunner implements CheckRunner
     {
         return ConfiguredProductCatalogue.resolveAllConfigured(req.metadataProducts(),
                 aMetadataStore);
+    }
+
+
+    /**
+     * {@link #resolveMetadataProducts} as a request check: an unresolvable token is a
+     * {@link BadRunRequestException} naming it. One method for {@code validate} (the 400) and
+     * {@code buildParams} (the run, where it fails the run with {@code failureKind: INPUT}), so the
+     * two cannot classify the same token differently.
+     *
+     * @param req
+     *            the request whose {@code metadataProducts} tokens are resolved
+     * @param aMetadataStore
+     *            the store the run reads, or {@code null} for the ambient configuration
+     * @return the resolved {@code standards/...} cache keys, in declaration order
+     * @throws BadRunRequestException
+     *             when any token fails to resolve
+     */
+    static List<String> resolveRequestedMetadataProducts(CheckRunRequest req,
+            @Nullable String aMetadataStore)
+    {
+        try
+        {
+            return resolveMetadataProducts(req, aMetadataStore);
+        }
+        catch (IllegalArgumentException e)
+        {
+            String message = e.getMessage();
+            throw new BadRunRequestException(
+                    message != null ? message : "invalid 'metadataProducts'", e);
+        }
     }
 
 
@@ -417,8 +438,10 @@ public class StudyValidationCheckRunner implements CheckRunner
                 .dataLibrary(session.directory().toString()).useCase(req.useCase())
                 // -mp tokens are resolved against the catalogue of the store THIS run reads
                 // via the same choke point validate() already ran, so a token that passed
-                // validation resolves identically here.
-                .metadataProducts(resolveMetadataProducts(req, metadataStore))
+                // validation resolves identically here - and one that no longer resolves (the
+                // store re-seeded since the 201) is the same request error validate() raises
+                // (D6 T2 lane B L2: INPUT, the CLI's exit 2, not an EXECUTION failure)
+                .metadataProducts(resolveRequestedMetadataProducts(req, metadataStore))
                 .defineVersion(req.defineVersion()).includeRules(req.includeRules())
                 .excludeRules(req.excludeRules())
                 // datasetFilter() is normalised to a non-null (possibly empty) list in

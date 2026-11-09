@@ -252,6 +252,23 @@ class StudyValidationCheckRunnerTest
     }
 
 
+    /**
+     * PACK M D6 T2 lane B L2: a token that passed {@code validate} (the 201) but no longer resolves
+     * on the worker (the store re-seeded in between) fails the run as the same request error
+     * {@code validate} raises, {@link BadRunRequestException} ({@code failureKind: INPUT}, the
+     * CLI's exit 2, as a local run's usage error), never as an {@code IllegalArgumentException} (an
+     * EXECUTION failure, exit 1).
+     */
+    @Test
+    void buildParams_aTokenThatNoLongerResolves_isTheSameRequestErrorAsValidate()
+    {
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .buildParams(run(withMetadataProducts("adamig-9-9")), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("adamig-9-9");
+    }
+
+
     /** A request that differs from the legal minimal one only in its {@code useCase}. */
     private static CheckRunRequest withUseCase(String useCase)
     {
