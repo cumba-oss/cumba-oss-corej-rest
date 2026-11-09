@@ -2,6 +2,10 @@ package net.cumba.corej.rest.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.lang.reflect.RecordComponent;
+import java.util.Arrays;
+import java.util.Optional;
+import net.cumba.corej.rest.run.CheckRunRequest;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -34,5 +38,53 @@ class InfoControllerTest
         assertThat(info.service()).isEqualTo("corej-cdisc-rest");
         assertThat(info.version()).as("a resolved Maven version, not the 'unknown' fallback")
                 .isNotBlank().isNotEqualTo("unknown").matches("\\d.*");
+    }
+
+
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T14 (CDC-D1): the endpoint states
+     * the five request keys a client asks for, in the wire contract's order — the names are
+     * permanent, a client matches them literally.
+     */
+    @Test
+    void infoStatesTheFiveCapabilities()
+    {
+        assertThat(new InfoController().info().capabilities()).containsExactly(
+                "collectedDates.monthNames", "collectedDates.layouts",
+                "collectedDates.unknownTokens", "datasetDomains", "cdashScenarios");
+    }
+
+
+    /**
+     * CDC-T14: each capability names a real request key — the part before a {@code .} a
+     * {@link CheckRunRequest} record component, the part after it a component of that component's
+     * record type — so a capability can neither outlive nor precede the key it promises.
+     */
+    @Test
+    void eachCapabilityNamesARealRequestKey()
+    {
+        assertThat(InfoController.CAPABILITIES).isNotEmpty();
+        for (String capability : InfoController.CAPABILITIES)
+        {
+            String[] path = capability.split("\\.", -1);
+            assertThat(path).as(capability).hasSizeBetween(1, 2);
+            Optional<RecordComponent> key = component(CheckRunRequest.class, path[0]);
+            assertThat(key).as("'%s' is a CheckRunRequest component", path[0]).isPresent();
+            if (path.length == 2)
+            {
+                Class<?> type = key.orElseThrow().getType();
+                assertThat(type.isRecord()).as("'%s' is a record", path[0]).isTrue();
+                assertThat(component(type, path[1]))
+                        .as("'%s' is a component of %s", path[1], type.getSimpleName()).isPresent();
+            }
+        }
+    }
+
+
+    private static Optional<RecordComponent> component(Class<?> aRecord, String aName)
+    {
+        RecordComponent[] components = aRecord.getRecordComponents();
+        return components == null ? Optional.empty()
+                : Arrays.stream(components).filter(c -> c.getName().equals(aName)).findFirst();
     }
 }

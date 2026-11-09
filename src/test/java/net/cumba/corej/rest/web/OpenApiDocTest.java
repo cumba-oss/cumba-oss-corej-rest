@@ -127,6 +127,55 @@ class OpenApiDocTest
 
 
     /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T12: the three request keys the
+     * plan adds ({@code collectedDates.unknownTokens}, {@code datasetDomains},
+     * {@code cdashScenarios}) and {@code Info.capabilities} are published, the contract both web
+     * SPAs' {@code openapi.snapshot.json} carry.
+     */
+    @Test
+    void theDeclarationKeysAndTheCapabilitiesArePublished() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andExpect(jsonPath(
+                "$.components.schemas.CollectedDateDeclaration.properties.unknownTokens.type")
+                        .value("object"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CollectedDateDeclaration.properties.unknownTokens.additionalProperties.items.type")
+                                .value("string"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.datasetDomains.type")
+                                .value("array"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.datasetDomains.description")
+                                .value(org.hamcrest.Matchers.containsString("NAME=DOMAIN")))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.cdashScenarios.type")
+                                .value("array"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.cdashScenarios.description")
+                                .value(org.hamcrest.Matchers
+                                        .containsString("NAME=DOMAIN:SCENARIO")))
+                .andExpect(jsonPath("$.components.schemas.Info.properties.capabilities.type")
+                        .value("array"))
+                .andExpect(jsonPath("$.components.schemas.Info.properties.capabilities.description")
+                        .value(org.hamcrest.Matchers.containsString("check-run request keys")));
+    }
+
+
+    /**
+     * CDC-D1: {@code GET /api/info} serves the {@code capabilities} list on the wire under that
+     * name, the five keys in their order — what the CLI's {@code --remote} probe reads.
+     */
+    @Test
+    void infoServesTheCapabilities() throws Exception
+    {
+        mvc.perform(get("/api/info")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.capabilities").value(org.hamcrest.Matchers.contains(
+                        "collectedDates.monthNames", "collectedDates.layouts",
+                        "collectedDates.unknownTokens", "datasetDomains", "cdashScenarios")));
+    }
+
+
+    /**
      * PLAN-finding-values-record-level-only (owner Q-B, 2026-10-05): the findings row carries the
      * name-only columns as their own field. The SPA's {@code schema.d.ts} is generated from the
      * committed {@code openapi.snapshot.json} (in {@code cumba-corej-web}), so this pins the served

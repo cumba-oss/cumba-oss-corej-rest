@@ -2,7 +2,11 @@ package net.cumba.corej.rest.run;
 
 import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import net.cumba.corej.core.expr.eval.CollectedDateTokens;
 import tools.jackson.databind.annotation.JsonDeserialize;
 
@@ -16,8 +20,11 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  * exactly as before.
  *
  * <p>
- * The unknown-part tokens (the CLI's {@code --date-unknown-token}) are not part of it yet: the run
- * keeps their lenient defaults ({@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13).
+ * The unknown-part tokens ({@code unknownTokens}, the CLI's {@code --date-unknown-token};
+ * {@code PLAN-feature-remote-collected-date-convention} CDC-Q4 (b)): part ({@code day},
+ * {@code month}, {@code year}) to its tokens. A part named replaces that part's lenient defaults
+ * ({@code PLAN-corej-engine-cdash-dates-scenarios} DS-D13), an empty list leaves it without an
+ * unknown token, a part not named keeps its defaults.
  * </p>
  *
  * <p>
@@ -30,6 +37,9 @@ import tools.jackson.databind.annotation.JsonDeserialize;
  *            month-name tables, each twelve names, January first
  * @param layouts
  *            declared collected layouts
+ * @param unknownTokens
+ *            the declared unknown-part tokens, part to tokens (the deserializer folds a part's
+ *            letter case); a part not named keeps its defaults
  */
 @JsonDeserialize(using = CollectedDateDeclarationDeserializer.class)
 @Schema(description = "The study's declared collected-date convention, read beside the house "
@@ -45,7 +55,14 @@ public record CollectedDateDeclaration(@ArraySchema(arraySchema = @Schema(
         @ArraySchema(arraySchema = @Schema(description = "Collected layouts: DD, MM or MON, and "
                 + "YYYY, each once in any order between two separators of '-', '/' or '.' (e.g. "
                 + "DD.MM.YYYY, YYYY/MM/DD, MON/DD/YYYY). Any other spelling is rejected with "
-                + "400.")) List<String> layouts)
+                + "400.")) List<String> layouts,
+        @Schema(description = "Unknown-part tokens: day, month or year (in any letter case) to "
+                + "the tokens that write an unknown part of a collected date (e.g. {\"day\": "
+                + "[\"UN\"], \"year\": [\"UNK\", \"UNKN\"]}), read case-insensitively. A part "
+                + "named replaces its defaults (day UN, UNK; month UN, UNK; year UNK, UNKN), an "
+                + "empty list leaves it without an unknown token, a part not named keeps its "
+                + "defaults. Another part, two keys naming one part, or a token holding '-', a "
+                + "space, ':' or a separator of a declared layout is rejected with 400.") Map<String, List<String>> unknownTokens)
 {
 
     public CollectedDateDeclaration
@@ -56,21 +73,48 @@ public record CollectedDateDeclaration(@ArraySchema(arraySchema = @Schema(
                 : List.copyOf(monthNames.stream()
                         .map(t -> t == null ? List.<String> of() : List.copyOf(t)).toList());
         layouts = layouts == null ? List.of() : List.copyOf(layouts);
+        // order-preserving (the run log echoes the request) and unmodifiable, each list copied
+        // (an empty list declares no token, so a null one is never read as empty)
+        Map<String, List<String>> tokens = new LinkedHashMap<>();
+        if (unknownTokens != null)
+        {
+            unknownTokens.forEach((part, list) -> tokens.put(part, List.copyOf(list)));
+        }
+        unknownTokens = Collections.unmodifiableMap(tokens);
     }
 
 
     /**
-     * The engine's convention: the default unknown-part tokens, then each table and each layout in
-     * the order given.
+     * The declaration without unknown-part tokens: every part keeps its defaults.
+     *
+     * @param monthNames
+     *            month-name tables, each twelve names, January first
+     * @param layouts
+     *            declared collected layouts
+     */
+    public CollectedDateDeclaration(List<List<String>> monthNames, List<String> layouts)
+    {
+        this(monthNames, layouts, Map.of());
+    }
+
+
+    /**
+     * The engine's convention: the default unknown-part tokens with each declared part replaced,
+     * then each table and each layout in the order given (the CLI's order, CDC-D5).
      *
      * @return the convention {@code StudyValidationParams.collectedDateTokens} carries
      * @throws IllegalArgumentException
-     *             for a table not of twelve usable names, a name naming two months, or a layout
-     *             outside the vocabulary
+     *             for another part than day, month or year, an unusable token, a table not of
+     *             twelve usable names, a name naming two months, a layout outside the vocabulary,
+     *             or a token holding a declared layout's separator
      */
     public CollectedDateTokens toTokens()
     {
         CollectedDateTokens tokens = CollectedDateTokens.DEFAULT;
+        for (Map.Entry<String, List<String>> part : unknownTokens.entrySet())
+        {
+            tokens = tokens.with(part.getKey(), new LinkedHashSet<>(part.getValue()));
+        }
         for (List<String> table : monthNames)
         {
             tokens = tokens.withMonthNames(table);

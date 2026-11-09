@@ -449,6 +449,110 @@ class CheckApiTest
     }
 
 
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T10 (CDC-Q4 (b)): the request's
+     * {@code collectedDates.unknownTokens} is read — a part in any letter case is read as that
+     * part, an empty list declares none — and the queued run carries it.
+     */
+    @Test
+    void startWithUnknownTokensCarriesThemToTheRun() throws Exception
+    {
+        String runId = startCheck(createSession(),
+                "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"collectedDates\":"
+                        + "{\"unknownTokens\":{\"DAY\":[\"UN\"],\"year\":[]}}}");
+        net.cumba.corej.rest.run.CollectedDateDeclaration declared = runRegistry.get(runId)
+                .request().collectedDates();
+        assertEquals(Map.of("day", List.of("UN"), "year", List.of()), declared.unknownTokens());
+        assertEquals(List.of("UN"), List.copyOf(declared.toTokens().day()));
+        assertTrue(declared.toTokens().year().isEmpty());
+    }
+
+
+    /**
+     * CDC-T11: {@code unknownTokens} is read strictly — another part, a {@code null} token, a
+     * string instead of a list, a value that is not an object, and two keys that fold to one part
+     * ({@code day} / {@code DAY}, confirmation look L-b: never last-wins) are each a 400 naming
+     * {@code collectedDates} and what is wrong.
+     */
+    @Test
+    void startWithAnUnusableUnknownTokensDeclarationReturns400NamingIt() throws Exception
+    {
+        String session = createSession();
+        Map<String, String> refusals = new java.util.LinkedHashMap<>();
+        refusals.put("{\"week\":[\"UN\"]}", "unknown date part 'week'");
+        refusals.put("{\"day\":[\"UN\",null]}", "unknownTokens.day holds a null at position 2");
+        refusals.put("{\"day\":\"UN\"}", "unknownTokens.day must be a list of strings");
+        refusals.put("{\"day\":null}", "unknownTokens.day is null");
+        refusals.put("[\"day=UN\"]", "unknownTokens must be an object");
+        refusals.put("{\"day\":[\"UN\"],\"DAY\":[\"UNK\"]}",
+                "'day' and 'DAY' both declare the day tokens");
+        for (Map.Entry<String, String> refusal : refusals.entrySet())
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", session)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"collectedDates\":"
+                            + "{\"unknownTokens\":" + refusal.getKey() + "}}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString("'collectedDates': ")))
+                    .andExpect(jsonPath("$.detail", containsString(refusal.getValue())));
+        }
+    }
+
+
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T18 (CDC-X1, CDC-D8): the request's
+     * {@code datasetDomains} and {@code cdashScenarios} are the CLI's declaration strings, carried
+     * to the run as given.
+     */
+    @Test
+    void startWithDatasetDeclarationsCarriesThemToTheRun() throws Exception
+    {
+        String runId = startCheck(createSession(),
+                "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"datasetDomains\":[\"AE_EXPORT=AE\"],"
+                        + "\"cdashScenarios\":[\"LB=LB:Central Processing\"]}");
+        CheckRunRequest request = runRegistry.get(runId).request();
+        assertEquals(List.of("AE_EXPORT=AE"), request.datasetDomains());
+        assertEquals(List.of("LB=LB:Central Processing"), request.cdashScenarios());
+    }
+
+
+    /**
+     * CDC-T18: a declaration the engine refuses — one dataset with two domains, a scenario
+     * declaration without {@code =DOMAIN:SCENARIO}, one dataset in two scenarios — is a 400 naming
+     * the key and carrying the engine's words; and a {@code null} inside either list is a 400 too
+     * (P0: refused by the record's constructor, as in every other list field), never a run.
+     */
+    @Test
+    void startWithARefusedDatasetDeclarationReturns400NamingTheKey() throws Exception
+    {
+        String session = createSession();
+        Map<String, String> refusals = new java.util.LinkedHashMap<>();
+        refusals.put("\"datasetDomains\":[\"AE_EXPORT=AE\",\"AE_EXPORT=CM\"]",
+                "'datasetDomains': dataset AE_EXPORT is aliased to two domains: AE and CM");
+        refusals.put("\"cdashScenarios\":[\"LB\"]",
+                "'cdashScenarios': a declared CDASH scenario is NAME=DOMAIN:SCENARIO");
+        refusals.put("\"cdashScenarios\":[\"LB=LB:A\",\"LB=LB:B\"]",
+                "'cdashScenarios': dataset LB is declared in two CDASH scenarios: LB:A and LB:B");
+        for (Map.Entry<String, String> refusal : refusals.entrySet())
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", session)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"]," + refusal.getKey() + "}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.detail", containsString(refusal.getValue())));
+        }
+        for (String key : List.of("datasetDomains", "cdashScenarios"))
+        {
+            mvc.perform(post("/api/sessions/{id}/checks", session)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"" + key + "\":[null]}"))
+                    .andExpect(status().isBadRequest());
+        }
+        assertTrue(runRegistry.all().stream().noneMatch(r -> session.equals(r.sessionId())),
+                "no run was started");
+    }
+
+
     @Test
     void startReferencingUnknownFileReturns400() throws Exception
     {

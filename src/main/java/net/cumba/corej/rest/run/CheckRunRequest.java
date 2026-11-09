@@ -30,6 +30,18 @@ import org.jspecify.annotations.Nullable;
  * naming it, never ignored — as a key inside {@code collectedDates} is
  * ({@link CollectedDateDeclarationDeserializer}). The OpenAPI document is unchanged.
  * </p>
+ *
+ * <p>
+ * {@code datasetDomains} and {@code cdashScenarios} ({@code PLAN-feature-remote-collected-date-
+ * convention} CDC-X1, CDC-D8) are the CLI's {@code --dataset-domain NAME=DOMAIN} and
+ * {@code --cdash-scenario NAME=DOMAIN:SCENARIO} declarations as given, as lists rather than JSON
+ * objects: an object keeps one value per name, so a dataset declared twice would lose the engine's
+ * conflict check. The run hands each raw list to the engine
+ * ({@code StudyValidationParams.Builder.datasetDomainAliasDeclarations} /
+ * {@code datasetCdashScenarioDeclarations}), which refuses a malformed or conflicting declaration —
+ * a 400 naming the key ({@code StudyValidationCheckRunner}). A {@code null} inside either list is
+ * refused by this record's constructor, a 400 like a {@code null} in any other list field.
+ * </p>
  */
 @Schema(description = "Parameters for a check run over a session's staged files")
 public record CheckRunRequest(@Schema(description = "TIG use case (optional)") String useCase,
@@ -76,8 +88,22 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
                 requiredMode = Schema.RequiredMode.REQUIRED) List<String> rulesPackages,
         @Schema(description = "The study's declared collected-date convention (optional): "
                 + "month names in the local language and further collected layouts, read beside "
-                + "DD-MON-YYYY and the English month abbreviations. Null (the default) reads the "
-                + "house convention only.") @Nullable CollectedDateDeclaration collectedDates){
+                + "DD-MON-YYYY and the English month abbreviations, and the unknown-part tokens. "
+                + "Null (the default) reads the house convention only.") @Nullable CollectedDateDeclaration collectedDates,
+        @Schema(description = "Dataset domain declarations (optional), "
+                + "each NAME=DOMAIN (e.g. AE_EXPORT=AE): the dataset NAME - a member name, "
+                + "case-blind, with or without its file extension - is a DOMAIN dataset for every "
+                + "rule when it carries no DOMAIN column and the define declares none. A dataset "
+                + "declared twice with two domains, a blank name or a blank domain is rejected "
+                + "with 400. Empty or absent declares none.") List<String> datasetDomains,
+        @Schema(description = "Declared CDASHIG scenarios (optional), "
+                + "each NAME=DOMAIN:SCENARIO, split at the first ':' (e.g. LB=LB:Central "
+                + "Processing): the dataset NAME is placed in the bound CDASHIG's scenario of that "
+                + "exact, case-sensitive name before any inference from its columns. A dataset "
+                + "declared twice with two scenarios, or a declaration without '=' or ':' or with "
+                + "a blank part, is rejected with 400; a scenario the run's CDASHIG lacks, a domain "
+                + "other than the dataset's, or a run that binds no CDASHIG fails the run. Empty "
+                + "or absent declares none.") List<String> cdashScenarios){
 
     public CheckRunRequest
     {
@@ -89,6 +115,56 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
         datasetFilter = datasetFilter == null ? List.of() : List.copyOf(datasetFilter);
         metadataProducts = metadataProducts == null ? List.of() : List.copyOf(metadataProducts);
         rulesPackages = rulesPackages == null ? List.of() : List.copyOf(rulesPackages);
+        datasetDomains = datasetDomains == null ? List.of() : List.copyOf(datasetDomains);
+        cdashScenarios = cdashScenarios == null ? List.of() : List.copyOf(cdashScenarios);
+    }
+
+
+    /**
+     * The request without dataset domain or CDASH scenario declarations
+     * ({@code PLAN-feature-remote-collected-date-convention} CDC-D8: none declared). Keeps the
+     * positional callers of the fourteen fields working.
+     *
+     * @param useCase
+     *            the run's use case (one code; blank = none)
+     * @param defineXmlFilename
+     *            an uploaded define.xml to use as the metadata overlay
+     * @param referenceDataFilenames
+     *            uploaded files to load as reference libraries
+     * @param defineVersion
+     *            explicit Define-XML version
+     * @param includeRules
+     *            rule-id include filter
+     * @param excludeRules
+     *            rule-id exclude filter
+     * @param rulesFilenames
+     *            uploaded rule-package files
+     * @param datasetFilter
+     *            dataset/domain restriction
+     * @param ruleThreads
+     *            rule worker threads per dataset
+     * @param maxErrorsPerRule
+     *            findings materialised per rule, or {@code null} for the service default
+     * @param metadataProducts
+     *            the ordered CDISC Library products consulted for metadata
+     * @param severityThreshold
+     *            the weakest check level evaluated, or {@code null} for Warning
+     * @param rulesPackages
+     *            the rule packages to run
+     * @param collectedDates
+     *            the declared collected-date convention, or {@code null} for the house convention
+     */
+    public CheckRunRequest(String useCase, String defineXmlFilename,
+            List<String> referenceDataFilenames, String defineVersion, List<String> includeRules,
+            List<String> excludeRules, List<String> rulesFilenames, List<String> datasetFilter,
+            Integer ruleThreads, @Nullable Integer maxErrorsPerRule, List<String> metadataProducts,
+            net.cumba.datatable.report.@Nullable Severity severityThreshold,
+            List<String> rulesPackages, @Nullable CollectedDateDeclaration collectedDates)
+    {
+        this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
+                excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
+                metadataProducts, severityThreshold, rulesPackages, collectedDates, List.of(),
+                List.of());
     }
 
 
@@ -133,7 +209,7 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
     {
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
-                metadataProducts, severityThreshold, rulesPackages, null);
+                metadataProducts, severityThreshold, rulesPackages, null, List.of(), List.of());
     }
 
 
@@ -167,6 +243,6 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
     {
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, null, List.of(), null,
-                List.of(), null);
+                List.of(), null, List.of(), List.of());
     }
 }

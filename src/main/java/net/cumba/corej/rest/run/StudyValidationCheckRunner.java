@@ -248,6 +248,11 @@ public class StudyValidationCheckRunner implements CheckRunner
         // engine refuses (a table not of 12 names, a name naming two months, a layout outside the
         // vocabulary) is a REQUEST error too — a 400 here, never a failed run after the 201
         collectedDateTokens(req);
+        // PLAN-feature-remote-collected-date-convention CDC-X1 / CDC-D8: a dataset domain or CDASH
+        // scenario declaration the engine refuses (malformed, or one dataset declared twice with
+        // two domains / scenarios) is a request error as well — the engine's setters, on a scratch
+        // builder, are the one authority
+        declareDatasets(StudyValidationParams.builder(), req);
         // An unresolvable metadataProducts token is a REQUEST error: reject it here with a
         // 400 like every other malformed field, not asynchronously on the run worker after a
         // 201. The resolution below is the same choke point buildParams later calls with the
@@ -338,6 +343,43 @@ public class StudyValidationCheckRunner implements CheckRunner
     }
 
 
+    /**
+     * Hands the request's dataset domain and CDASH scenario declarations to the engine as the raw
+     * lists ({@code PLAN-feature-remote-collected-date-convention} CDC-D8): never through a map,
+     * which would keep one value per dataset and so hide the engine's conflict check. One method
+     * for {@code validate} (the 400, on a scratch builder) and {@code buildParams} (the run).
+     *
+     * @param b
+     *            the builder the declarations are set on
+     * @param req
+     *            the request
+     * @return {@code b}
+     * @throws BadRunRequestException
+     *             when the engine refuses a declaration, naming the key
+     */
+    static StudyValidationParams.Builder declareDatasets(StudyValidationParams.Builder b,
+            CheckRunRequest req)
+    {
+        try
+        {
+            b.datasetDomainAliasDeclarations(req.datasetDomains());
+        }
+        catch (IllegalArgumentException e)
+        {
+            throw new BadRunRequestException("'datasetDomains': " + e.getMessage(), e);
+        }
+        try
+        {
+            b.datasetCdashScenarioDeclarations(req.cdashScenarios());
+        }
+        catch (IllegalArgumentException e)
+        {
+            throw new BadRunRequestException("'cdashScenarios': " + e.getMessage(), e);
+        }
+        return b;
+    }
+
+
     /** Map a (validated) request + session onto engine params. */
     static StudyValidationParams buildParams(CheckRun run, Session session)
     {
@@ -390,8 +432,8 @@ public class StudyValidationCheckRunner implements CheckRunner
                 // service-level default for it — the threshold decides which findings exist, so it
                 // is stated by the caller who will read the report, never ambiently configured.
                 .severityThreshold(req.severityThreshold())
-                // P6 (G-511): the study's declared month names and layouts; null = the house
-                // convention (the unknown-part tokens keep their lenient defaults)
+                // P6 (G-511): the study's declared month names, layouts and unknown-part tokens
+                // (CDC-Q4 (b)); null = the house convention
                 .collectedDateTokens(collectedDateTokens(req))
                 // F2: the deployment's explicitly named store (configuredRunStore) travels on the
                 // params channel — the factory's top tier, above CDISC_METADATA_STORE. The seed
@@ -403,6 +445,9 @@ public class StudyValidationCheckRunner implements CheckRunner
                 // (INFO/WARN included), so a listener here would double-record emit-routed lines.
                 // The decorator carries this run's capture sink onto the engine's worker threads.
                 .taskDecorator(taskDecorator);
+        // CDC-X1: the dataset domain and CDASH scenario declarations, as given (a scenario the
+        // bound CDASHIG lacks fails the run, the engine's abort, as it does locally)
+        declareDatasets(b, req);
         // Rule narrowing is derived from the include/exclude lists: empty → all rules,
         // a non-empty include/exclude switches the builder to FILTERED automatically.
         if (req.defineXmlFilename() != null)

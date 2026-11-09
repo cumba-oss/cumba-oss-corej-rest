@@ -785,6 +785,142 @@ class StudyValidationCheckRunnerTest
     }
 
 
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T10 (CDC-Q4 (b)): the declared
+     * unknown-part tokens reach the engine params — a part named replaces its defaults, the parts
+     * not named keep theirs, an empty list declares none, and a part is matched in any letter case.
+     */
+    @Test
+    void mapsTheDeclaredUnknownPartTokens()
+    {
+        CheckRunRequest dayOnly = new CheckRunRequest(null, null, null, null, null, null, null,
+                null, null, null, List.of(), null, RULE_PACKAGES, new CollectedDateDeclaration(
+                        List.of(), List.of(), java.util.Map.of("day", List.of("un"))));
+        net.cumba.corej.core.expr.eval.CollectedDateTokens tokens = StudyValidationCheckRunner
+                .buildParams(run(dayOnly), session).collectedDateTokens();
+        net.cumba.corej.core.expr.eval.CollectedDateTokens house = net.cumba.corej.core.expr.eval.CollectedDateTokens.DEFAULT;
+        assertThat(tokens.day()).containsExactly("UN");
+        assertThat(tokens.month()).isEqualTo(house.month());
+        assertThat(tokens.year()).isEqualTo(house.year());
+
+        CheckRunRequest noneAndCase = new CheckRunRequest(null, null, null, null, null, null, null,
+                null, null, null, List.of(), null, RULE_PACKAGES,
+                new CollectedDateDeclaration(List.of(), List.of(),
+                        java.util.Map.of("YEAR", List.of(), "Month", List.of("XX", "unk"))));
+        tokens = StudyValidationCheckRunner.buildParams(run(noneAndCase), session)
+                .collectedDateTokens();
+        assertThat(tokens.year()).isEmpty();
+        assertThat(tokens.month()).containsExactlyInAnyOrder("XX", "UNK");
+        assertThat(tokens.day()).isEqualTo(house.day());
+    }
+
+
+    /**
+     * CDC-T10: an unknown-part token the engine refuses (another part, a token holding a declared
+     * layout's separator) is a 400 naming {@code collectedDates}, as a refused table or layout is.
+     */
+    @Test
+    void validateRejectsAnUnusableUnknownPartToken()
+    {
+        for (CollectedDateDeclaration declared : List.of(
+                new CollectedDateDeclaration(List.of(), List.of(),
+                        java.util.Map.of("week", List.of("UN"))),
+                new CollectedDateDeclaration(List.of(), List.of("DD.MM.YYYY"),
+                        java.util.Map.of("day", List.of("U.N")))))
+        {
+            CheckRunRequest req = new CheckRunRequest(null, null, null, null, null, null, null,
+                    null, null, null, List.of(), null, RULE_PACKAGES, declared);
+            assertThatThrownBy(() -> StudyValidationCheckRunner.validate(req, session))
+                    .isInstanceOf(BadRunRequestException.class)
+                    .hasMessageStartingWith("'collectedDates': ")
+                    .hasMessageContaining(declared.layouts().isEmpty() ? "week" : "U.N");
+        }
+    }
+
+
+    /** A request with the given dataset domain and CDASH scenario declarations. */
+    private static CheckRunRequest declaring(List<String> datasetDomains,
+            List<String> cdashScenarios)
+    {
+        return new CheckRunRequest(null, null, null, null, null, null, null, null, null, null,
+                List.of(), null, RULE_PACKAGES, null, datasetDomains, cdashScenarios);
+    }
+
+
+    /**
+     * {@code PLAN-feature-remote-collected-date-convention} CDC-T18 (CDC-X1, CDC-D8): the request's
+     * {@code datasetDomains} and {@code cdashScenarios} reach the engine params as declared (a
+     * scenario name holding {@code :} intact); absent, the params carry none, as before.
+     */
+    @Test
+    void mapsTheDatasetDomainAndCdashScenarioDeclarations()
+    {
+        StudyValidationParams p = StudyValidationCheckRunner
+                .buildParams(
+                        run(declaring(List.of("AE_EXPORT=AE", "ae_export=ae"),
+                                List.of("LB=LB:Central Processing",
+                                        "VS=VS:VS - Implementation Options: HorizontalGeneric"))),
+                        session);
+        assertThat(p.datasetDomainAliases())
+                .containsExactly(java.util.Map.entry("AE_EXPORT", "AE"));
+        assertThat(p.datasetCdashScenarios())
+                .containsExactly(
+                        java.util.Map.entry("LB",
+                                new StudyValidationParams.DeclaredScenario("LB",
+                                        "Central Processing")),
+                        java.util.Map.entry("VS", new StudyValidationParams.DeclaredScenario("VS",
+                                "VS - Implementation Options: HorizontalGeneric")));
+
+        StudyValidationParams absent = StudyValidationCheckRunner.buildParams(
+                run(withRulePackages(
+                        new CheckRunRequest(null, null, null, null, null, null, null, null, null))),
+                session);
+        assertThat(absent.datasetDomainAliases()).isEmpty();
+        assertThat(absent.datasetCdashScenarios()).isEmpty();
+    }
+
+
+    /**
+     * CDC-T18: a declaration the engine refuses — one dataset declared with two domains (also
+     * differing only in letter case and extension), into two scenarios, or without
+     * {@code =DOMAIN:SCENARIO} — is a 400 naming its key, never a failed run after the 201 and
+     * never the last declaration silently kept.
+     */
+    @Test
+    void validateRejectsARefusedDatasetDeclarationNamingTheKey()
+    {
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(declaring(List.of("AE_EXPORT=AE", "AE_EXPORT=CM"), List.of()), session))
+                        .isInstanceOf(BadRunRequestException.class).hasMessage(
+                                "'datasetDomains': dataset AE_EXPORT is aliased to two domains: AE"
+                                        + " and CM");
+        assertThatThrownBy(() -> StudyValidationCheckRunner.validate(
+                declaring(List.of("AE_EXPORT=AE", "ae_export.xpt=CM"), List.of()), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageStartingWith("'datasetDomains': ")
+                        .hasMessageContaining("AE and CM");
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(declaring(List.of("AE_EXPORT"), List.of()), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageStartingWith("'datasetDomains': ")
+                        .hasMessageContaining("NAME=DOMAIN");
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(declaring(List.of(), List.of("LB=LB:A", "LB=LB:B")), session))
+                        .isInstanceOf(BadRunRequestException.class).hasMessage(
+                                "'cdashScenarios': dataset LB is declared in two CDASH scenarios:"
+                                        + " LB:A and LB:B");
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(declaring(List.of(), List.of("LB")), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageStartingWith("'cdashScenarios': ")
+                        .hasMessageContaining("NAME=DOMAIN:SCENARIO");
+        // accepted: one dataset declared twice alike
+        assertThatCode(() -> StudyValidationCheckRunner.validate(
+                declaring(List.of("AE_EXPORT=AE", "ae_export=AE"), List.of("LB=LB:A", "lb=LB:A")),
+                session)).doesNotThrowAnyException();
+    }
+
+
     @Test
     void mapsMultipleRulesFiles() throws Exception
     {
@@ -933,23 +1069,40 @@ class StudyValidationCheckRunnerTest
     /**
      * ⚑ Acceptance criterion 2 — the anti-over-reach assertion. The ruling was <i>reject by
      * format</i>, not <i>reject the field</i>: a caller succeeding today must keep succeeding. The
-     * supported formats are not hard-coded here either — every extension the manager publishes is
+     * supported formats are not hard-coded here either — every format the manager publishes is
      * driven through {@code validate}, so this fails if the check ever rejects something the SPI
      * says it can open.
+     *
+     * <p>
+     * A format is matched by its extension AND its file name pattern ({@code FileInfo.matchesName},
+     * {@code PLAN-explorer-view} T2 M-H1, {@code cumba-datatable} 6c36ab65): the Define-XML library
+     * opens {@code define.xml}, never any {@code .xml}. So each format is driven with the first of
+     * {@code accepted.<ext>} / {@code define.<ext>} that {@code FileInfo.findByFileName} (the
+     * lookup {@code requireLibraryFormat} uses) admits for it; a format admitting neither fails
+     * here, so a narrower pattern is named rather than skipped.
+     * </p>
      */
     @Test
     void validateAcceptsEveryFormatTheLibrarySpiPublishes() throws Exception
     {
-        List<FileInfo> published = new LocalDataTableManager().getSupportedDataLibraryInfos();
-        List<String> extensions = published.stream().map(FileInfo::getFileExtension)
-                .filter(e -> e != null && !e.isBlank()).distinct().toList();
+        List<FileInfo> published = new LocalDataTableManager().getSupportedDataLibraryInfos()
+                .stream()
+                .filter(i -> i.getFileExtension() != null && !i.getFileExtension().isBlank())
+                .toList();
         // Positive control for the assertions of absence below: the published set is non-empty.
-        assertThat(extensions).isNotEmpty().contains("cdt");
+        assertThat(published).extracting(FileInfo::getFileExtension).isNotEmpty().contains("cdt");
 
-        for (String extension : extensions)
+        for (FileInfo info : published)
         {
-            String name = "accepted." + extension;
-            sessions.addFile(session.id(), name, bytes("x"));
+            String name = java.util.stream.Stream.of("accepted.", "define.")
+                    .map(stem -> stem + info.getFileExtension())
+                    .filter(candidate -> FileInfo.findByFileName(candidate, List.of(info)) != null)
+                    .findFirst().orElseThrow(() -> new AssertionError(
+                            "no test name for the published library format " + info));
+            if (!session.directory().resolve(name).toFile().exists())
+            {
+                sessions.addFile(session.id(), name, bytes("x"));
+            }
             StudyValidationCheckRunner.validate(withReferenceData(name), session);
         }
     }

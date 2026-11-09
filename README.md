@@ -238,7 +238,7 @@ Swagger UI at `/swagger-ui.html`, the OpenAPI document at `/v3/api-docs`.
 
 | Path | Verbs | What |
 |---|---|---|
-| `/api/info` | GET | service name and build version |
+| `/api/info` | GET | service name, build version and `capabilities` (the run-request keys it reads) |
 | `/api/meta/run-options`, `/api/meta/rules` | GET | valid values for the run form, derived from the rules directory |
 | `/api/sessions` | GET, POST | list / create a session |
 | `/api/sessions/{id}` | PATCH, DELETE | rename, delete |
