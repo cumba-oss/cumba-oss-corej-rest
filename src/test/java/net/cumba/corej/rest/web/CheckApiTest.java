@@ -781,9 +781,9 @@ class CheckApiTest
         // ordering assertion (the live constructor would use Instant.now()).
         String sid = "order-" + UUID.randomUUID();
         RunRecord older = new RunRecord(UUID.randomUUID().toString(), sid, minimalRequest(),
-                "SUCCEEDED", "2026-01-01T00:00:00Z", null, null, 0, 0, 0, 0, null);
+                "SUCCEEDED", "2026-01-01T00:00:00Z", null, null, 0, 0, 0, 0, null, null);
         RunRecord newer = new RunRecord(UUID.randomUUID().toString(), sid, minimalRequest(),
-                "SUCCEEDED", "2026-06-01T00:00:00Z", null, null, 0, 0, 0, 0, null);
+                "SUCCEEDED", "2026-06-01T00:00:00Z", null, null, 0, 0, 0, 0, null, null);
         runRegistry.register(CheckRun.restore(older));
         runRegistry.register(CheckRun.restore(newer));
 
@@ -810,7 +810,7 @@ class CheckApiTest
                 List.of(new RunLog.DomainLogEntry("DM", "dm.xpt", 3, 10, 3, 88, List.of(),
                         List.of(new RunLog.RuleExecutionEntry("CORE-000001", "u1", "EXECUTED", 3,
                                 12, null, null, "demographics rule", null)))),
-                3, null, List.of());
+                3, null, null, List.of());
         reportStore.persistLog(run.id(), log);
 
         mvc.perform(get("/api/checks/{id}/dataset-groups", run.id())).andExpect(status().isOk())
@@ -857,7 +857,7 @@ class CheckApiTest
         reportStore.persist(run.id(), sampleReport(2));
         reportStore.persistV2(run.id(), sampleReportV2());
         RunLog log = new RunLog(run.id(), "sess-x", "SUCCEEDED", null, null, null, 1.0,
-                minimalRequest(), List.of(), List.of(), 0, null, List.of());
+                minimalRequest(), List.of(), List.of(), 0, null, null, List.of());
         reportStore.persistLog(run.id(), log);
 
         mvc.perform(get("/api/checks/{id}/artifacts", run.id())).andExpect(status().isOk())
@@ -1153,7 +1153,7 @@ class CheckApiTest
                                 12, "AGE", null, "age rule", null),
                                 new RunLog.RuleExecutionEntry("CORE-1", "uuid-2", "ERROR", 0, -1,
                                         null, "boom", null, null)))),
-                2, null, List.of("INFO Selected 10 rule(s) for validation"));
+                2, null, null, List.of("INFO Selected 10 rule(s) for validation"));
         reportStore.persistLog(run.id(), log);
         return run;
     }
@@ -1299,5 +1299,38 @@ class CheckApiTest
         org.assertj.core.api.Assertions.assertThat(persisted.logLines())
                 .anyMatch(l -> l.startsWith("INFO") && l.contains(marker))
                 .anyMatch(l -> l.startsWith("WARN") && l.contains(marker));
+    }
+
+
+    /**
+     * RO-T10 (PLAN-bugfix-archive-run-options-and-remote-exit-code): a run the engine refuses as
+     * the CLI's exit-2 class reports {@code failureKind: INPUT} on the status a client polls; a run
+     * that breaks reports EXECUTION. (The real engine's "no datasets" abort is that class:
+     * StudyValidationCheckRunnerTest.)
+     */
+    @Test
+    void aFailedRunsStatusCarriesItsFailureKind() throws Exception
+    {
+        org.mockito.Mockito
+                .doThrow(new net.cumba.corej.core.run.StudyValidationException(
+                        "library contains no datasets."))
+                .when(runner).run(org.mockito.ArgumentMatchers.any());
+        String input = startCheck(createSession(), "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"]}");
+        mvc.perform(get("/api/checks/{id}/status", input).param("waitSeconds", "5"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.failureKind").value("INPUT"))
+                .andExpect(jsonPath("$.message", containsString("no datasets")));
+        org.mockito.Mockito.doThrow(new IllegalStateException("engine broke")).when(runner)
+                .run(org.mockito.ArgumentMatchers.any());
+        String broke = startCheck(createSession(), "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"]}");
+        mvc.perform(get("/api/checks/{id}/status", broke).param("waitSeconds", "5"))
+                .andExpect(jsonPath("$.status").value("FAILED"))
+                .andExpect(jsonPath("$.failureKind").value("EXECUTION"));
+        org.mockito.Mockito.doReturn(emptyResult()).when(runner)
+                .run(org.mockito.ArgumentMatchers.any());
+        String ok = startCheck(createSession(), "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"]}");
+        mvc.perform(get("/api/checks/{id}/status", ok).param("waitSeconds", "5"))
+                .andExpect(jsonPath("$.status").value("SUCCEEDED"))
+                .andExpect(jsonPath("$.failureKind").doesNotExist());
     }
 }

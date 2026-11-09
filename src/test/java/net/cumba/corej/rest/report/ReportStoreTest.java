@@ -572,6 +572,6 @@ class ReportStoreTest
     private static RunLog sampleLog()
     {
         return new RunLog("run-2", "sess-1", "SUCCEEDED", null, null, null, 1.0, null, List.of(),
-                List.of(), 0, null, List.of());
+                List.of(), 0, null, null, List.of());
     }
 }

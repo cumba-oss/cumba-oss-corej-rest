@@ -21,6 +21,7 @@ import net.cumba.corej.core.report.ReportManager;
 import net.cumba.corej.core.report.ReportSections;
 import net.cumba.corej.core.report.ServiceReportManager;
 import net.cumba.corej.core.run.CancelledException;
+import net.cumba.corej.core.run.StudyValidationException;
 import net.cumba.corej.core.run.StudyValidationResult;
 import net.cumba.corej.rest.config.CacheSeedInitializer;
 import net.cumba.corej.rest.config.CorejProperties;
@@ -180,7 +181,7 @@ public class RunExecutor
         {
             LOG.warn("Check run {} failed", run.id(), e);
             appendStackTrace(run, e);
-            run.markFailed(failureMessage(e, seedingEnabled));
+            run.markFailed(failureMessage(e, seedingEnabled), failureKind(e));
         }
         catch (Throwable t)
         {
@@ -211,6 +212,25 @@ public class RunExecutor
             registry.persist(run);
             persistLogQuietly(run, result);
         }
+    }
+
+
+    /**
+     * Why a run failed (PLAN-bugfix-archive-run-options-and-remote-exit-code RO-D9): {@code INPUT}
+     * for exactly the failures a local CLI run reports as exit 2 - the engine refusing the run's
+     * input or options ({@code StudyValidationException}, including what the options name on this
+     * server) and a request refused inside the run ({@link BadRunRequestException}, the CLI's usage
+     * error); {@code EXECUTION} for any other exception.
+     *
+     * @param aFailure
+     *            the exception the run ended with
+     * @return the kind
+     */
+    public static FailureKind failureKind(Exception aFailure)
+    {
+        return aFailure instanceof StudyValidationException
+                || aFailure instanceof BadRunRequestException ? FailureKind.INPUT
+                        : FailureKind.EXECUTION;
     }
 
 

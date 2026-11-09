@@ -186,6 +186,8 @@ class RunRegistryTest
         CheckRun restored = second.get("r1");
         assertThat(restored.status()).isEqualTo(RunStatus.FAILED);
         assertThat(restored.failureMessage()).contains("interrupted");
+        assertThat(restored.failureKind()).as("RO-T9: a restart interruption broke the run")
+                .isEqualTo(FailureKind.EXECUTION);
     }
 
 
@@ -306,5 +308,40 @@ class RunRegistryTest
             view.setPermissions(
                     java.nio.file.attribute.PosixFilePermissions.fromString("rwx------"));
         }
+    }
+
+
+    /**
+     * RO-T9 (PLAN-bugfix-archive-run-options-and-remote-exit-code): the failure kind survives a
+     * restart, and a record written before the kind existed (a released server's) restores with
+     * none - the CLI then keeps its old exit code.
+     */
+    @Test
+    void theFailureKindSurvivesARestartAndALegacyRecordHasNone(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = store(dir);
+        RunRegistry first = registry(store);
+        CheckRun r = run("r1", "s1");
+        first.register(r);
+        r.markRunning();
+        r.markFailed("library contains no datasets.", FailureKind.INPUT);
+        first.persist(r);
+        Path record = dir.resolve("run-r1.json");
+        String json = Files.readString(record, StandardCharsets.UTF_8);
+        assertThat(json).contains("\"failureKind\":\"INPUT\"");
+
+        RunRegistry second = registry(store);
+        second.reload();
+        assertThat(second.get("r1").failureKind()).isEqualTo(FailureKind.INPUT);
+
+        Files.writeString(record, json.replace(",\"failureKind\":\"INPUT\"", ""),
+                StandardCharsets.UTF_8);
+        assertThat(Files.readString(record, StandardCharsets.UTF_8)).doesNotContain("failureKind");
+        RunRegistry legacy = registry(store);
+        legacy.reload();
+        CheckRun old = legacy.get("r1");
+        assertThat(old.status()).isEqualTo(RunStatus.FAILED);
+        assertThat(old.failureMessage()).isEqualTo("library contains no datasets.");
+        assertThat(old.failureKind()).isNull();
     }
 }

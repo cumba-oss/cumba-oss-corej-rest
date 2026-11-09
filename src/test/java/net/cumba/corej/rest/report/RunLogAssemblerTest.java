@@ -92,6 +92,8 @@ class RunLogAssemblerTest
 
         assertThat(log.status()).isEqualTo("FAILED");
         assertThat(log.failureMessage()).isEqualTo("boom");
+        assertThat(log.failureKind()).as("RO-T9: the log carries the kind")
+                .isEqualTo(net.cumba.corej.rest.run.FailureKind.EXECUTION);
         assertThat(log.domains()).isEmpty();
         assertThat(log.totalFindings()).isNull();
         assertThat(log.totalRuntimeSeconds()).isNull();

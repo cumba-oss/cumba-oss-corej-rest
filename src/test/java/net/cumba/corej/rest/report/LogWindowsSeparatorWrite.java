@@ -43,7 +43,7 @@ public final class LogWindowsSeparatorWrite
     static RunLog log()
     {
         return new RunLog("run-2", "sess-1", "SUCCEEDED", null, null, null, 1.0, null, List.of(),
-                List.of(), 0, null, List.of("INFO started", "WARN one domain skipped"));
+                List.of(), 0, null, null, List.of("INFO started", "WARN one domain skipped"));
     }
 
 

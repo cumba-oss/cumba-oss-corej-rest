@@ -3,6 +3,7 @@ package net.cumba.corej.rest.report;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.List;
 import net.cumba.corej.rest.run.CheckRunRequest;
+import net.cumba.corej.rest.run.FailureKind;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -26,6 +27,8 @@ public record RunLog(@Schema(description = "Run id") String runId,
         @Schema(description = "Per-domain execution summary") List<DomainLogEntry> domains,
         @Schema(description = "Total findings across all domains (null if the run did not complete)") @Nullable Integer totalFindings,
         @Schema(description = "Failure detail when the run failed") @Nullable String failureMessage,
+        @Schema(description = "Why the run failed (only when FAILED): INPUT = a failure a local run"
+                + " reports as exit 2, EXECUTION = the run broke") @Nullable FailureKind failureKind,
         @Schema(description = "Run-relevant engine log lines (level-prefixed), in order") List<String> logLines)
 {
 

@@ -162,7 +162,7 @@ class CheckRunTest
         String now = java.time.Instant.now().toString();
         CheckRun run = CheckRun.restore(new RunRecord("r1", "s1",
                 new CheckRunRequest(null, null, null, null, null, null, null, null, null),
-                "SUCCEEDED", now, now, now, 3, 3, 120, 7, null));
+                "SUCCEEDED", now, now, now, 3, 3, 120, 7, null, null));
 
         assertThat(run.rulesExecuted()).isEqualTo(120);
         assertThat(run.findingCount()).isEqualTo(7);
@@ -186,5 +186,28 @@ class CheckRunTest
 
         assertThat(writes).as("the write after the deletion is skipped").hasValue(1);
         assertThat(removals).hasValue(1);
+    }
+
+
+    /** RO-T9: the failure kind is part of the run's record and comes back with a restore. */
+    @Test
+    void theFailureKindIsRecordedAndRestored()
+    {
+        CheckRun run = newRun();
+        run.markRunning();
+        run.markFailed("library contains no datasets.", FailureKind.INPUT);
+        assertThat(run.failureKind()).isEqualTo(FailureKind.INPUT);
+        CheckRun restored = CheckRun.restore(RunRecord.of(run));
+        assertThat(restored.failureKind()).isEqualTo(FailureKind.INPUT);
+        assertThat(restored.failureMessage()).isEqualTo("library contains no datasets.");
+
+        CheckRun broke = newRun();
+        broke.markFailed("boom");
+        assertThat(broke.failureKind()).as("the one-argument form is EXECUTION")
+                .isEqualTo(FailureKind.EXECUTION);
+        broke.markFailed("again", FailureKind.INPUT);
+        assertThat(broke.failureKind()).as("a terminal run keeps its kind")
+                .isEqualTo(FailureKind.EXECUTION);
+        assertThat(newRun().failureKind()).isNull();
     }
 }

@@ -319,6 +319,7 @@ class RunExecutorTest
 
         assertThat(run.status()).isEqualTo(RunStatus.FAILED);
         assertThat(run.failureMessage()).contains("no validation result");
+        assertThat(run.failureKind()).isEqualTo(FailureKind.EXECUTION);
         assertThat(store.hasReport(run.id())).isFalse();
     }
 
@@ -661,6 +662,7 @@ class RunExecutorTest
 
         assertThat(run.status()).isEqualTo(RunStatus.CANCELLED);
         assertThat(run.failureMessage()).isNull();
+        assertThat(run.failureKind()).as("a cancelled run did not fail").isNull();
     }
 
 
@@ -687,6 +689,7 @@ class RunExecutorTest
                 errors.awaitTerminal(run, 5);
 
                 assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+                assertThat(run.failureKind()).isEqualTo(FailureKind.EXECUTION);
                 assertThat(run.failureMessage())
                         .isEqualTo(error.getMessage() != null ? error.getMessage()
                                 : error.getClass().getSimpleName());
@@ -729,6 +732,7 @@ class RunExecutorTest
 
         assertThat(run.status()).isEqualTo(RunStatus.FAILED);
         assertThat(run.failureMessage()).isEqualTo("Run terminated abnormally");
+        assertThat(run.failureKind()).isEqualTo(FailureKind.EXECUTION);
     }
 
 
@@ -750,5 +754,56 @@ class RunExecutorTest
         assertThat(run.status()).isEqualTo(RunStatus.RUNNING);
         runner.releaseAll();
         executor.awaitTerminal(run, 5);
+    }
+
+
+    /**
+     * RO-T8 (PLAN-bugfix-archive-run-options-and-remote-exit-code, RO-D9): a failed run says why in
+     * a structured kind - INPUT for exactly the failures a local CLI run reports as exit 2
+     * ({@code StudyValidationException}, and {@code BadRunRequestException}, the request refusal
+     * the CLI's usage error stands for), EXECUTION for everything else. The message is unchanged.
+     */
+    @Test
+    void aFailedRunIsClassifiedAsTheLocalCliWouldExit()
+    {
+        record Case(Exception thrown, FailureKind kind)
+        {
+        }
+        List<Case> cases = List.of(
+                new Case(new net.cumba.corej.core.run.StudyValidationException(
+                        "library contains no datasets."), FailureKind.INPUT),
+                new Case(new BadRunRequestException("Unknown CT package: sdtmct-1999-01-01"),
+                        FailureKind.INPUT),
+                new Case(new IllegalStateException("engine broke"), FailureKind.EXECUTION),
+                new Case(new IOException("disk full"), FailureKind.EXECUTION));
+        for (Case c : cases)
+        {
+            CheckRunner runner = run ->
+            {
+                if (c.thrown() instanceof IOException io)
+                {
+                    throw io;
+                }
+                throw (RuntimeException) c.thrown();
+            };
+            RunExecutor classified = new RunExecutor(propsWithParallelism(1), tempRunRegistry(),
+                    runner, tempReportStore(), unusedSessions(), new RunLogDebugCapture());
+            try
+            {
+                CheckRun run = newRun("r-kind");
+                classified.submit(run);
+                classified.awaitTerminal(run, 5);
+
+                assertThat(run.status()).isEqualTo(RunStatus.FAILED);
+                assertThat(run.failureKind()).as(c.thrown().toString()).isEqualTo(c.kind());
+                assertThat(run.failureMessage())
+                        .isEqualTo(RunExecutor.failureMessage(c.thrown(), false));
+                assertThat(RunExecutor.failureKind(c.thrown())).isEqualTo(c.kind());
+            }
+            finally
+            {
+                classified.shutdown();
+            }
+        }
     }
 }

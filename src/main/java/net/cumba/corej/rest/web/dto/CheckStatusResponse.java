@@ -4,6 +4,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.Objects;
 import net.cumba.corej.rest.run.CheckRun;
+import net.cumba.corej.rest.run.FailureKind;
 import net.cumba.corej.rest.run.RunStatus;
 import org.jspecify.annotations.Nullable;
 
@@ -23,6 +24,10 @@ public record CheckStatusResponse(@Schema(description = "Check-run id") String c
         @Schema(description = "Findings: the authoritative total once SUCCEEDED; while RUNNING, a "
                 + "running tally over the datasets finished so far; null otherwise") @Nullable Integer findingCount,
         @Schema(description = "Failure detail (only when FAILED)") @Nullable String message,
+        @Schema(description = "Why the run failed (only when FAILED): INPUT = a failure a local run"
+                + " reports as exit 2 (the run's input or options, or what they name on this"
+                + " server, such as a CT package its metadata store lacks; the CLI exits 2),"
+                + " EXECUTION = the run broke (the CLI exits 1)") @Nullable FailureKind failureKind,
         @Schema(description = "Creation time (ISO-8601)") String createdAt,
         @Schema(description = "Start time (ISO-8601), null while PENDING") @Nullable String startedAt,
         @Schema(description = "Completion time (ISO-8601), null until terminal") @Nullable String finishedAt)
@@ -61,8 +66,9 @@ public record CheckStatusResponse(@Schema(description = "Check-run id") String c
         // always present; startedAt/finishedAt may be null until the run reaches that stage.
         return new CheckStatusResponse(run.id(), run.sessionId(), sessionName, run.status(),
                 run.totalDatasets(), run.processedDatasets(), run.rulesExecuted(), findingCount,
-                run.failureMessage(), Objects.requireNonNull(iso(run.createdAt())),
-                iso(run.startedAt()), iso(run.finishedAt()));
+                run.failureMessage(), run.status() == RunStatus.FAILED ? run.failureKind() : null,
+                Objects.requireNonNull(iso(run.createdAt())), iso(run.startedAt()),
+                iso(run.finishedAt()));
     }
 
 

@@ -85,7 +85,7 @@ class CheckControllerTest
     {
         String now = Instant.now().toString();
         CheckRun run = CheckRun.restore(new RunRecord(aId, "s1", request(), aStatus, now, now, now,
-                1, 1, 1, "SUCCEEDED".equals(aStatus) ? 0 : null, null));
+                1, 1, 1, "SUCCEEDED".equals(aStatus) ? 0 : null, null, null));
         runs.register(run);
         return run;
     }

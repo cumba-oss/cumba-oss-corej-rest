@@ -234,4 +234,22 @@ class OpenApiDocTest
     {
         mvc.perform(get("/swagger-ui.html")).andExpect(status().is3xxRedirection());
     }
+
+
+    /**
+     * RO-T9 (PLAN-bugfix-archive-run-options-and-remote-exit-code, RO-D9): the status and the run
+     * log publish the failure kind, so the CLI and both SPAs' hand-mirrored snapshots know it.
+     */
+    @Test
+    void theFailureKindIsPublishedOnTheStatusAndTheRunLog() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andExpect(
+                jsonPath("$.components.schemas.CheckStatusResponse.properties.failureKind.enum")
+                        .value(org.hamcrest.Matchers.contains("INPUT", "EXECUTION")))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckStatusResponse.properties.failureKind.description")
+                                .value(org.hamcrest.Matchers.containsString("exit 2")))
+                .andExpect(jsonPath("$.components.schemas.RunLog.properties.failureKind.enum")
+                        .value(org.hamcrest.Matchers.contains("INPUT", "EXECUTION")));
+    }
 }

@@ -80,7 +80,7 @@ public final class RunLogAssembler
         return new RunLog(run.id(), run.sessionId(), run.status().name(),
                 Objects.requireNonNull(iso(run.createdAt())), iso(run.startedAt()),
                 iso(run.finishedAt()), runtime, run.request(), files, domains, totalFindings,
-                run.failureMessage(), run.logLines());
+                run.failureMessage(), run.failureKind(), run.logLines());
     }
 
 

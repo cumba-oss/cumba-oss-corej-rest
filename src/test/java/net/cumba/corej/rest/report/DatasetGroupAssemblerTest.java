@@ -31,7 +31,7 @@ class DatasetGroupAssemblerTest
                 List.of(new RunLog.FileManifestEntry("study.xlsx", 4096L, "deadbeef")),
                 List.of(domainLog("DM", "study.xlsx", "R-DM"),
                         domainLog("AE", "study.xlsx", "R-AE")),
-                2, null, List.of());
+                2, null, null, List.of());
 
         List<FileGroup> files = DatasetGroupAssembler.assemble(datasets, log);
 
@@ -68,7 +68,7 @@ class DatasetGroupAssemblerTest
     {
         RunLog log = new RunLog("run-1", "sess", "SUCCEEDED", null, null, null, 1.0, null,
                 List.of(new RunLog.FileManifestEntry("define.xml", 200L, "cafe")), List.of(), 0,
-                null, List.of());
+                null, null, List.of());
 
         List<FileGroup> files = DatasetGroupAssembler.assemble(List.of(), log);
 

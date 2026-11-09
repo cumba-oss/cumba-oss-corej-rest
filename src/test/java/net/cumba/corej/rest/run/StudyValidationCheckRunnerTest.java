@@ -1373,4 +1373,24 @@ class StudyValidationCheckRunnerTest
                         .hasMessageContaining("must not contain a path separator");
     }
 
+
+    /**
+     * RO-T10 (PLAN-bugfix-archive-run-options-and-remote-exit-code): the real engine's "library
+     * contains no datasets" abort reaches the executor as the class the local CLI reports as exit
+     * 2, so the run is classified INPUT.
+     */
+    @Test
+    void aSessionWithoutDatasetsAbortsAsTheCliExitTwoClass() throws Exception
+    {
+        Session empty = sessions.create();
+        sessions.addFile(empty.id(), "rules.json", bytes("""
+                {"rules": {"u1": {"id": "u1", "Core": {"Id": "CORE-REST-EMPTY"},
+                  "Check": {"expression": "not empty(USUBJID)"}}}}
+                """));
+        Throwable thrown = org.assertj.core.api.Assertions.catchThrowable(
+                () -> runner.run(new CheckRun("run-empty", empty.id(), capRequest(null))));
+        assertThat(thrown).isInstanceOf(net.cumba.corej.core.run.StudyValidationException.class)
+                .hasMessageContaining("no datasets");
+        assertThat(RunExecutor.failureKind((Exception) thrown)).isEqualTo(FailureKind.INPUT);
+    }
 }

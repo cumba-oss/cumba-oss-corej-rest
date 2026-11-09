@@ -81,6 +81,9 @@ public final class CheckRun
 
     private volatile @Nullable String failureMessage;
 
+    /** Why the run failed (RO-D9); {@code null} unless {@code FAILED}, or for an older record. */
+    private volatile @Nullable FailureKind failureKind;
+
     /**
      * Authoritative finding count, captured on {@code SUCCEEDED} from the engine result; the result
      * itself is not kept, so a finished run does not pin it in memory, and a run rebuilt from disk
@@ -133,6 +136,7 @@ public final class CheckRun
         run.rulesExecuted.set(record.rulesExecuted());
         run.findingCount = record.findingCount();
         run.failureMessage = record.failureMessage();
+        run.failureKind = record.failureKind();
         return run;
     }
 
@@ -182,6 +186,17 @@ public final class CheckRun
     public @Nullable String failureMessage()
     {
         return failureMessage;
+    }
+
+
+    /**
+     * Why the run failed (PLAN-bugfix-archive-run-options-and-remote-exit-code RO-D9).
+     *
+     * @return the kind; {@code null} unless the run failed, or when its record predates the kind
+     */
+    public @Nullable FailureKind failureKind()
+    {
+        return failureKind;
     }
 
 
@@ -383,19 +398,35 @@ public final class CheckRun
 
 
     /**
-     * Transitions to {@code FAILED} from any non-terminal state, recording the message and the
-     * finish time; a no-op once the run is terminal.
+     * Transitions to {@code FAILED} as a run that broke ({@link FailureKind#EXECUTION}); see
+     * {@link #markFailed(String, FailureKind)}.
      *
      * @param message
      *            the failure description reported for the run
      */
     public void markFailed(String message)
     {
+        markFailed(message, FailureKind.EXECUTION);
+    }
+
+
+    /**
+     * Transitions to {@code FAILED} from any non-terminal state, recording the message, why it
+     * failed and the finish time; a no-op once the run is terminal.
+     *
+     * @param message
+     *            the failure description reported for the run
+     * @param kind
+     *            why it failed (RO-D9)
+     */
+    public void markFailed(String message, FailureKind kind)
+    {
         synchronized (statusLock)
         {
             if (!status.isTerminal())
             {
                 failureMessage = message;
+                failureKind = kind;
                 status = RunStatus.FAILED;
                 finishedAt = Instant.now();
             }

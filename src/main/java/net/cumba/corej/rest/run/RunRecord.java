@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 public record RunRecord(String id, String sessionId, CheckRunRequest request, String status,
         String createdAt, @Nullable String startedAt, @Nullable String finishedAt,
         int totalDatasets, int processedDatasets, int rulesExecuted, @Nullable Integer findingCount,
-        @Nullable String failureMessage)
+        @Nullable String failureMessage, @Nullable FailureKind failureKind)
 {
 
     /** Capture a run's current state as a persistable record. */
@@ -24,7 +24,7 @@ public record RunRecord(String id, String sessionId, CheckRunRequest request, St
         return new RunRecord(run.id(), run.sessionId(), run.request(), run.status().name(),
                 run.createdAt().toString(), iso(run.startedAt()), iso(run.finishedAt()),
                 run.totalDatasets(), run.processedDatasets(), run.rulesExecuted(),
-                run.findingCount(), run.failureMessage());
+                run.findingCount(), run.failureMessage(), run.failureKind());
     }
 
 
