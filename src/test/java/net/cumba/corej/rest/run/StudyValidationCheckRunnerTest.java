@@ -1072,6 +1072,61 @@ class StudyValidationCheckRunnerTest
     }
 
 
+    /**
+     * The Define-XML library opens {@code define*.xml}, never any other {@code .xml}: a refused
+     * {@code other.xml} must not be told that {@code xml} is a supported format. The list names the
+     * pattern the library accepts instead (the 400 listed a bare {@code xml} after the define
+     * pattern widened to {@code define*.xml}, and before it, when it was {@code define.xml}).
+     */
+    @Test
+    void validateRejectionListsTheDefinePatternNotABareXml() throws Exception
+    {
+        sessions.addFile(session.id(), "other.xml", bytes("<x/>"));
+        assertThatThrownBy(
+                () -> StudyValidationCheckRunner.validate(withReferenceData("other.xml"), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("names 'other.xml', whose format 'xml' cannot")
+                        .satisfies(e -> assertThat(supportedList(e.getMessage()))
+                                .contains("cdt", "define*.xml").doesNotContain("xml"));
+    }
+
+
+    /**
+     * How one library format is listed: the bare extension when every name of it is accepted, the
+     * wildcard name when the pattern narrows it, and extension plus pattern when the pattern is no
+     * plain wildcard name.
+     */
+    @Test
+    void describeLibraryFormatNamesWhatThePatternAccepts()
+    {
+        String uuid = UUID.randomUUID().toString();
+        assertThat(StudyValidationCheckRunner
+                .describeLibraryFormat(FileInfo.createFor("CDT", "Cumba data table", uuid)))
+                        .isEqualTo("cdt");
+        assertThat(StudyValidationCheckRunner
+                .describeLibraryFormat(FileInfo.create("xpt", "", "SAS transport", uuid)))
+                        .isEqualTo("xpt");
+        assertThat(StudyValidationCheckRunner.describeLibraryFormat(
+                FileInfo.create("xml", "(?i)define.*\\.xml", "Define XML (define*.xml)", uuid)))
+                        .isEqualTo("define*.xml");
+        assertThat(StudyValidationCheckRunner.describeLibraryFormat(
+                FileInfo.create("xml", "Define_v-2\\.xml", "case-sensitive", uuid)))
+                        .isEqualTo("Define_v-2.xml");
+        assertThat(StudyValidationCheckRunner.describeLibraryFormat(
+                FileInfo.create("xml", "(?i)define[0-9]\\.xml", "Define XML", uuid)))
+                        .isEqualTo("xml (names matching (?i)define[0-9]\\.xml)");
+    }
+
+
+    /** The entries of the "Supported reference-data formats: a, b, c." list of a 400 message. */
+    private static List<String> supportedList(String message)
+    {
+        String marker = "Supported reference-data formats: ";
+        int start = message.indexOf(marker) + marker.length();
+        return List.of(message.substring(start, message.indexOf(". ", start)).split(", "));
+    }
+
+
     /** A bare name with no extension resolves to no format at all, so it cannot be a library. */
     @Test
     void validateRejectsReferenceDataWithNoExtension()

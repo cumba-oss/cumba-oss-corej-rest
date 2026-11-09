@@ -579,9 +579,9 @@ public class StudyValidationCheckRunner implements CheckRunner
      * a container to enumerate. So a {@code .parquet} entry in {@code referenceDataFilenames} is
      * still refused here, deliberately. The same wave added the SAS and XLSX provider modules,
      * which <em>do</em> register library suppliers, widening the accepted set to
-     * {@code cdt, dblib, xls, xlsx, xml, xpt} — automatically, with no change to this method,
-     * because the set is read from the SPI. Pinned by
-     * {@code StudyValidationCheckRunnerTest#publishedLibraryFormatsIncludeXptXlsAndXlsx} and
+     * {@code cdt, dblib, xlsx, xpt} and the Define-XML library's {@code define*.xml} —
+     * automatically, with no change to this method, because the set is read from the SPI. Pinned by
+     * {@code StudyValidationCheckRunnerTest#publishedLibraryFormatsIncludeXptAndXlsx} and
      * {@code #parquetReferenceDataIsStillRejectedAfterTheProviderWasAdded}.
      * </p>
      *
@@ -617,16 +617,81 @@ public class StudyValidationCheckRunner implements CheckRunner
 
 
     /**
-     * The published library extensions, lower-cased, de-duplicated and sorted. Blank-extension
-     * entries are dropped: they are the folder library, and a reference-data entry is by
-     * construction a bare file name inside the session, never a directory.
+     * The published library formats, lower-cased, de-duplicated and sorted. Blank-extension entries
+     * are dropped: they are the folder library, and a reference-data entry is by construction a
+     * bare file name inside the session, never a directory. A format whose name pattern accepts
+     * only some names of its extension is listed by that pattern, not by the bare extension: the
+     * Define-XML library opens {@code define*.xml} and never any other {@code .xml} (the check is
+     * {@link FileInfo#findByFileName}), so listing {@code xml} would name a format the same message
+     * just refused.
      */
     private static String describeSupportedFormats(List<FileInfo> libraryFormats)
     {
-        String formats = libraryFormats.stream().map(FileInfo::getFileExtension)
-                .filter(e -> !isBlank(e)).map(e -> e.toLowerCase(Locale.ROOT)).distinct().sorted()
+        String formats = libraryFormats.stream().filter(i -> !isBlank(i.getFileExtension()))
+                .map(StudyValidationCheckRunner::describeLibraryFormat).distinct().sorted()
                 .collect(Collectors.joining(", "));
         return formats.isEmpty() ? "(none registered)" : formats;
+    }
+
+
+    /**
+     * {@code cdt} for a format that opens every {@code *.cdt} (a blank pattern, or the
+     * {@link FileInfo#createFor} default {@code (?i).*\.cdt}); {@code define*.xml} for the pattern
+     * {@code (?i)define.*\.xml}; a pattern that is no plain wildcard name is shown as the extension
+     * followed by the pattern itself, so the list never claims more than is accepted.
+     */
+    static String describeLibraryFormat(FileInfo info)
+    {
+        String ext = info.getFileExtension().toLowerCase(Locale.ROOT);
+        String pattern = info.getFileNamePattern();
+        if (isBlank(pattern))
+        {
+            return ext;
+        }
+        String glob = asGlob(pattern);
+        if (glob == null)
+        {
+            return ext + " (names matching " + pattern + ")";
+        }
+        return glob.equals("*." + ext) ? ext : glob;
+    }
+
+
+    /**
+     * The pattern as a wildcard name ({@code *} for {@code .*}), or {@code null} when it uses any
+     * other regular-expression construct. A leading case-insensitive flag is dropped and the name
+     * lower-cased.
+     */
+    private static @Nullable String asGlob(String pattern)
+    {
+        boolean caseless = pattern.startsWith("(?i)");
+        String p = caseless ? pattern.substring(4) : pattern;
+        StringBuilder sb = new StringBuilder(p.length());
+        int i = 0;
+        while (i < p.length())
+        {
+            char c = p.charAt(i);
+            if (p.startsWith(".*", i))
+            {
+                sb.append('*');
+                i += 2;
+            }
+            else if (p.startsWith("\\.", i))
+            {
+                sb.append('.');
+                i += 2;
+            }
+            else if (Character.isLetterOrDigit(c) || c == '_' || c == '-')
+            {
+                sb.append(caseless ? Character.toLowerCase(c) : c);
+                i++;
+            }
+            else
+            {
+                return null;
+            }
+        }
+        return sb.toString();
     }
 
 
