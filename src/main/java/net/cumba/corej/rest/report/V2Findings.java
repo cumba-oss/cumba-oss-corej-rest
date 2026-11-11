@@ -33,6 +33,21 @@ import tools.jackson.databind.JsonNode;
 public final class V2Findings
 {
 
+    /**
+     * The finding-level field of a version 2.1 report: the merge the finding was evaluated on
+     * ({@code PLAN-feature-finding-merge-view} FMV-D18). The engine writes it on every finding of a
+     * rule that ran on a merged evaluation view, so this parser <b>accepts and ignores</b> it —
+     * nothing is read from it and {@link Finding} carries nothing of it (the findings API does not
+     * show the merge) — while every other unknown field is still refused.
+     */
+    private static final String MERGE = "merge";
+
+    /**
+     * The row-level field of a version 2.1 report: the partner record of each part of the finding's
+     * {@link #MERGE}. Accepted and ignored like it (FMV-D18).
+     */
+    private static final String PARTNERS = "partners";
+
     /** The v2 finding fields the writer writes unconditionally. */
     private static final Set<String> FINDING_REQUIRED = Set.of("core_id", "message",
             "executability", "dataset", "domain", "location", "variables", "rows");
@@ -41,10 +56,11 @@ public final class V2Findings
      * Every field a v2 finding object may carry: the required ones plus {@code columns} — the raw
      * columns the finding lists <em>by name without a value</em>, written only when non-empty
      * ({@code PLAN-finding-values-record-level-only}, owner Q-B 2026-10-05; the EC-40 {@code keys}
-     * precedent for an additive, conditionally-present field).
+     * precedent for an additive, conditionally-present field) — and {@link #MERGE}, accepted and
+     * not read.
      */
     private static final Set<String> FINDING_FIELDS = Set.of("core_id", "message", "executability",
-            "dataset", "domain", "location", "variables", "columns", "rows");
+            "dataset", "domain", "location", "variables", "columns", "rows", MERGE);
 
     /** Required location fields; {@code keyVariables}/{@code keySource} are the optional pair. */
     private static final Set<String> LOCATION_REQUIRED = Set.of("dataset", "variables");
@@ -55,7 +71,8 @@ public final class V2Findings
     /** Required row fields; {@code keys} is present exactly when the location has key variables. */
     private static final Set<String> ROW_REQUIRED = Set.of("row", "USUBJID", "SEQ", "values");
 
-    private static final Set<String> ROW_FIELDS = Set.of("row", "USUBJID", "SEQ", "keys", "values");
+    private static final Set<String> ROW_FIELDS = Set.of("row", "USUBJID", "SEQ", "keys", "values",
+            PARTNERS);
 
     private V2Findings()
     {

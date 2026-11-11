@@ -275,6 +275,71 @@ class V2FindingsTest
                 .hasMessageContaining("Findings[0].columns is not an array");
     }
 
+    /** A version 2.1 finding's {@code merge}: the engine's descriptor of AE joined with DM. */
+    private static final String MERGE = """
+            {"stages":[[{"kind":"KEYED","qualifier":"DM","source":"DM","dataset":"DM",\
+            "members":["DM"],"keys":[{"left":"STUDYID","right":"STUDYID"},\
+            {"left":"USUBJID","right":"USUBJID"}],"joinType":"INNER","joinAsString":false,\
+            "keepMissings":true,"typeChecked":true,"cardinality":"MANY_TO_ONE",\
+            "includeUnmatchedDomains":true,"primarySupp":false,"partnerRecorded":true},\
+            {"kind":"SUPP","qualifier":"AE","source":"SUPPAE","members":["SUPPAE"],\
+            "joinAsString":false,"keepMissings":true,"typeChecked":true,\
+            "includeUnmatchedDomains":true,"primarySupp":true,"partnerRecorded":false}]],\
+            "standard":"SDTM","primaryDomain":"AE","replayable":true}""";
+
+    /**
+     * A one-finding document on AE with two record rows; the merge and the two rows' partners are
+     * spliced in as written ({@code ""} for a version 2.0 document without them).
+     */
+    private static JsonNode mergeDoc(String aVersion, String aMerge, String aPartners1,
+            String aPartners2)
+    {
+        return json("""
+                {"Report_Version":"%s","Findings":[{"core_id":"C1","message":"m",\
+                "executability":"e","dataset":"ae.xpt","domain":"AE",\
+                "location":{"dataset":"AE","variables":["AESTDTC"]},\
+                "variables":["AESTDTC","DM.RFSTDTC"],%s\
+                "rows":[{"row":3,"USUBJID":"S1","SEQ":"1","values":["2013-01","2013-05"]%s},\
+                {"row":9,"USUBJID":"S2","SEQ":"4","values":["2013-02","2013-06"]%s}]}]}"""
+                .formatted(aVersion, aMerge, aPartners1, aPartners2));
+    }
+
+
+    /**
+     * {@code PLAN-feature-finding-merge-view} FMV-T23 (FMV-D18): the engine writes {@code merge} on
+     * a merge rule's finding and {@code partners} on its rows (a version 2.1 report). The findings
+     * API shows neither, so the façade accepts and ignores both: the typed findings — everything
+     * the {@code FindingRow} projection reads — equal those of the same report without them.
+     */
+    @Test
+    void theMergeFieldsOfAVersion21ReportAreAcceptedAndIgnored()
+    {
+        List<V2Findings.Finding> plain = V2Findings.parse(mergeDoc("2.0", "", "", ""));
+        List<V2Findings.Finding> merged = V2Findings
+                .parse(mergeDoc("2.1", "\"merge\":" + MERGE + ",", ",\"partners\":[12,\"\"]",
+                        ",\"partners\":[\"\",\"\"]"));
+        assertThat(merged).isEqualTo(plain);
+        assertThat(merged.get(0).rows()).hasSize(2);
+        assertThat(merged.get(0).rows().get(0).values()).containsExactly("2013-01", "2013-05");
+        // a merge finding whose rows record no partner (a dataset verdict, a SUPP-only merge)
+        assertThat(V2Findings.parse(mergeDoc("2.1", "\"merge\":" + MERGE + ",", "", "")))
+                .isEqualTo(plain);
+    }
+
+
+    @Test
+    void anUnknownFieldBesideTheMergeFieldsIsStillRefused()
+    {
+        assertThatThrownBy(() -> V2Findings
+                .parse(mergeDoc("2.1", "\"merge\":" + MERGE + ",\"merged\":true,", "", "")))
+                        .isInstanceOf(V2ReportFormatException.class)
+                        .hasMessageContaining("Findings[0] carries unrecognised field \"merged\"");
+        assertThatThrownBy(() -> V2Findings.parse(mergeDoc("2.1", "\"merge\":" + MERGE + ",",
+                ",\"partners\":[12,\"\"],\"partner\":12", "")))
+                        .isInstanceOf(V2ReportFormatException.class).hasMessageContaining(
+                                "Findings[0].rows[0] carries unrecognised field \"partner\"");
+    }
+
 
     @Test
     void anUnrecognisedFindingFieldThrows()

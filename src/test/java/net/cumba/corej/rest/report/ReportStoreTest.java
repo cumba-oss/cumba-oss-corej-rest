@@ -119,6 +119,40 @@ class ReportStoreTest
     }
 
 
+    /**
+     * {@code PLAN-feature-finding-merge-view} FMV-T23 (FMV-D18): a run of a merge rule stores a
+     * version 2.1 report whose findings carry {@code merge} and whose rows carry {@code partners}.
+     * The store parses its own engine's report on every findings request, so it must read that
+     * document — and project the very rows it projects from the same report without the fields (the
+     * findings API does not show the merge).
+     */
+    @Test
+    void aVersion21ReportProjectsTheSameFindingRows(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = newStore(dir, 64, Duration.ofMinutes(30));
+        String v20 = sampleReportV2(3);
+        String merge = "\"merge\":{\"stages\":[[{\"kind\":\"KEYED\",\"qualifier\":\"DM\","
+                + "\"source\":\"DM\",\"dataset\":\"DM\",\"members\":[\"DM\"],\"keys\":[{"
+                + "\"left\":\"USUBJID\",\"right\":\"USUBJID\"}],\"joinType\":\"INNER\","
+                + "\"joinAsString\":false,\"keepMissings\":true,\"typeChecked\":true,"
+                + "\"cardinality\":\"MANY_TO_MANY\",\"includeUnmatchedDomains\":true,"
+                + "\"primarySupp\":false,\"partnerRecorded\":true}]],\"standard\":\"SDTM\","
+                + "\"primaryDomain\":\"DM\",\"replayable\":true},";
+        String v21 = v20.replace("\"Report_Version\":\"2.0\"", "\"Report_Version\":\"2.1\"")
+                .replace("\"rows\":[", merge + "\"rows\":[")
+                .replace("\"]}]}", "\"],\"partners\":[7]}]}");
+        assertThat(v21).contains("\"partners\":[7]").contains("\"merge\":{").isNotEqualTo(v20);
+        store.persist("run-20", sampleReport(3));
+        store.persistV2("run-20", v20);
+        store.persist("run-21", sampleReport(3));
+        store.persistV2("run-21", v21);
+
+        FindingsPage page = store.findingsPage("run-21", 0, 10);
+        assertThat(page.total()).isEqualTo(3);
+        assertThat(page.items()).isEqualTo(store.findingsPage("run-20", 0, 10).items());
+    }
+
+
     @Test
     void loadLogToleratesPreFeatureLogWithoutRuntimeFields(@TempDir Path dir) throws IOException
     {
