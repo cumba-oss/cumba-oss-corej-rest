@@ -61,6 +61,18 @@ import org.springframework.stereotype.Component;
  * </p>
  *
  * <p>
+ * ⭐ An existing store of this build's format is re-seeded too, without {@code refresh}, when it was
+ * corrected under another errata register than this build's — or under none
+ * ({@link StoreErrataProvenance}, R-N19 N19-M1, ruling (b)): a register change reaches a store only
+ * through a seed, so without this the build's corrections (the {@code sendct-2018-12-21} CSV
+ * quoting, {@code ct.1}) never reached a deployment's store. Without {@code refresh} the existing
+ * store is the seed's baseline: its CT packages are carried and corrected, its products re-acquired
+ * from the source. A re-seed that cannot run or fails (the source unreachable, no API key) keeps
+ * the existing store, still published, and warns that it stays on the old register — never a failed
+ * start.
+ * </p>
+ *
+ * <p>
  * ⭐ When the engine has no store configured (neither {@code CDISC_METADATA_STORE} nor
  * {@code cdisc.metadata.store}), the resolved target — the {@code target-store} property or the
  * application default — is also <b>published into {@code cdisc.metadata.store}</b> once the store
@@ -139,6 +151,8 @@ public class CacheSeedInitializer implements ApplicationRunner
         // not map cdisc.metadata.store.default) leaves nothing to seed. Both are unchecked and
         // would otherwise escape run() and abort context startup —
         // exactly what this class promises cannot happen.
+        Path target = null;
+        String staleErrata = null;
         try
         {
             if (config.isFromApi() && config.getFromDir() != null && !config.getFromDir().isBlank())
@@ -147,20 +161,30 @@ public class CacheSeedInitializer implements ApplicationRunner
                         + "exclusive; skipping metadata store seeding");
                 return;
             }
-            Path target = resolveTargetStore();
+            target = resolveTargetStore();
             boolean refresh = config.isRefresh();
             if (!refresh && Files.isRegularFile(target))
             {
                 StoreFormatException oldFormat = oldFormatOf(target);
                 if (oldFormat == null)
                 {
-                    LOG.info("Metadata store at {} already exists; skipping seeding "
-                            + "(set corej.cache-seed.refresh=true to rebuild it)", target);
-                    warnIfCodetablesNotSeeded(target);
-                    publishDefaultIfUnconfigured(target);
-                    return;
+                    staleErrata = staleErrataOf(target);
+                    if (staleErrata == null)
+                    {
+                        LOG.info(
+                                "Metadata store at {} already exists; skipping seeding "
+                                        + "(set corej.cache-seed.refresh=true to rebuild it)",
+                                target);
+                        warnIfCodetablesNotSeeded(target);
+                        publishDefaultIfUnconfigured(target);
+                        return;
+                    }
+                    LOG.info("Metadata store at {} was corrected under errata register {}, this"
+                            + " build's is {}: re-seeding it (its CT packages are carried and"
+                            + " corrected) so the build's corrections apply", target, staleErrata,
+                            StoreErrataProvenance.current());
                 }
-                if (oldFormat.writtenByNewerBuild())
+                else if (oldFormat.writtenByNewerBuild())
                 {
                     // Review round 2 (M-NEWER a): a store written by a NEWER build is not
                     // re-seeded on its own - that would silently downgrade it. Loud, and left
@@ -177,11 +201,14 @@ public class CacheSeedInitializer implements ApplicationRunner
                             storeFormatRemedy(oldFormat, true));
                     return;
                 }
-                LOG.warn(
-                        "Metadata store at {} is format {} and this build reads format {}; the"
-                                + " engine refuses it, so it is re-seeded in full now",
-                        target, oldFormat.foundVersion(), oldFormat.knownVersion());
-                refresh = true;
+                else
+                {
+                    LOG.warn(
+                            "Metadata store at {} is format {} and this build reads format {};"
+                                    + " the engine refuses it, so it is re-seeded in full now",
+                            target, oldFormat.foundVersion(), oldFormat.knownVersion());
+                    refresh = true;
+                }
             }
             LOG.info("Seeding metadata store at {} …", target);
             // G-350 (ENG-D21): a configured codetables folder rebuilds the store's codetables
@@ -200,6 +227,7 @@ public class CacheSeedInitializer implements ApplicationRunner
                     LOG.warn("corej.cache-seed.from-api needs a CDISC Library API key "
                             + "(CDISC_API_KEY / cdisc.library.api.key); skipping metadata store "
                             + "seeding — configure a key, or seed from pickles instead");
+                    keepStaleStore(target, staleErrata, "no CDISC Library API key");
                     return;
                 }
                 report = new WebApiStoreSeeder(access).seed(options);
@@ -226,9 +254,56 @@ public class CacheSeedInitializer implements ApplicationRunner
             // the declared IOException and any unchecked failure covers every way seeding can go
             // wrong (unreachable host, malformed archive, unwritable target) without swallowing
             // Errors. Same idiom as the CLI's seedCache.
-            LOG.warn("Metadata store seeding failed ({}); continuing without it", e.getMessage(),
-                    e);
+            if (target != null && staleErrata != null)
+            {
+                keepStaleStore(target, staleErrata, String.valueOf(e.getMessage()));
+            }
+            else
+            {
+                LOG.warn("Metadata store seeding failed ({}); continuing without it",
+                        e.getMessage(), e);
+            }
         }
+    }
+
+
+    /**
+     * The errata register the existing store records when it is not this build's
+     * ({@link StoreErrataProvenance}; {@code "none"} when it records none), else {@code null} —
+     * also when the store does not open, which keeps today's disposition (left to the run's
+     * refusal).
+     */
+    static @Nullable String staleErrataOf(Path aTarget)
+    {
+        try (MetadataStore opened = MetadataStore.open(aTarget))
+        {
+            String recorded = StoreErrataProvenance.recorded(opened);
+            return StoreErrataProvenance.current().equals(recorded) ? null
+                    : recorded == null ? "none" : recorded;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.debug("Metadata store at {} did not open for the errata check", aTarget, e);
+            return null;
+        }
+    }
+
+
+    /**
+     * R-N19 N19-M1: a re-seed for this build's errata register did not run or failed. The existing
+     * store is kept and still published; the warning names the register it stays on.
+     */
+    private static void keepStaleStore(Path aTarget, @Nullable String aStaleErrata, String aWhy)
+    {
+        if (aStaleErrata == null)
+        {
+            return;
+        }
+        LOG.warn("Metadata store at {} keeps errata register {}: re-seeding it under this build's"
+                + " register {} did not succeed ({}), so the build's corrections are missing from"
+                + " it until a seed does; the existing store serves as it is", aTarget,
+                aStaleErrata, StoreErrataProvenance.current(), aWhy);
+        publishDefaultIfUnconfigured(aTarget);
     }
 
 

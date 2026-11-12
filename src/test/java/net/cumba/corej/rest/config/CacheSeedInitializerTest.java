@@ -1,8 +1,10 @@
 package net.cumba.corej.rest.config;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -18,6 +20,11 @@ import net.cumba.cdisc.metadata.store.CodetableFixtures;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.MetadataStoreFixtures;
+import net.cumba.cdisc.metadata.store.MetadataStoreWriter;
+import net.cumba.cdisc.metadata.store.StoreProvenance;
+import net.cumba.cdisc.metadata.store.StoredCodelist;
+import net.cumba.cdisc.metadata.store.StoredCtPackage;
+import net.cumba.cdisc.metadata.store.StoredTerm;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
@@ -260,7 +267,10 @@ class CacheSeedInitializerTest
         Path pkl = pickleDir(root);
         Path folder = codetablesDir(root);
         int newer = CodetableFolderReader.REVISION + 1;
+        // seeded under this build's errata register, so only the codetables are in question
         MetadataStoreFixtures.populatedWriter().codetables(CodetableFixtures.seeded(newer))
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrataProvenance.current(), ""))
                 .write(target);
         assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target),
                 "premise: this build does not bind a newer reader's part");
@@ -531,6 +541,157 @@ class CacheSeedInitializerTest
                 zip.closeEntry();
             }
         }
+    }
+
+    /** The CT package {@code ct.1} corrects (PLAN-bugfix-ct-quoted-values, {@code #493}). */
+    private static final String QUOTED_CT = "sendct-2018-12-21";
+
+    /** The errata register digest every store seeded before {@code ct.1} records. */
+    private static final String OLD_ERRATA = "sha256:c675b7b64111dedf89bf6d47e3fc276a0dd083a7f16f95e895dd47ec20ba6ab1";
+
+    /** A value CSV-wrapped as the source served it when {@code aWrapped}, else bare. */
+    private static String wrap(boolean aWrapped, String aValue)
+    {
+        return aWrapped ? "\"" + aValue + "\"" : aValue;
+    }
+
+
+    /**
+     * {@value #QUOTED_CT} as the source served it before {@code ct.1}: CSV-wrapped values in the
+     * register entry's census (store-errata.json: 15 codelist definitions, 3095 term definitions,
+     * 1042 submission values, 83 preferred terms, 317 synonyms), every one holding a comma.
+     * Synthetic values, no CDISC content.
+     */
+    private static StoredCtPackage quotedSendCt()
+    {
+        int codelists = 15;
+        List<List<StoredTerm>> terms = new java.util.ArrayList<>();
+        for (int c = 0; c < codelists; c++)
+        {
+            terms.add(new java.util.ArrayList<>());
+        }
+        for (int i = 0; i < 3095; i++)
+        {
+            terms.get(i % codelists)
+                    .add(new StoredTerm(wrap(i < 1042, "VALUE " + i + ", MALIGNANT"), "C9" + i,
+                            wrap(i < 83, "Preferred " + i + ", Term"),
+                            wrap(true, "Definition " + i + ", text"),
+                            List.of(wrap(i < 317, "Synonym " + i + ", one"), "Plain " + i)));
+        }
+        List<StoredCodelist> out = new java.util.ArrayList<>();
+        for (int c = 0; c < codelists; c++)
+        {
+            out.add(new StoredCodelist("CL" + c, "C8" + c, "Codelist " + c, "Codelist " + c,
+                    wrap(true, "Codelist definition " + c + ", text"), null, true, terms.get(c)));
+        }
+        return new StoredCtPackage(QUOTED_CT, out);
+    }
+
+
+    /**
+     * A store holding {@link #quotedSendCt}, corrected (as its provenance says) under
+     * {@code aErrata}.
+     */
+    private static void writeStoreUnder(Path aTarget, String aErrata) throws IOException
+    {
+        new MetadataStoreWriter().addCtPackage(quotedSendCt())
+                .publishedCtPackages(List.of(QUOTED_CT))
+                .addProvenance(new StoreProvenance("pickle", "an earlier seed", ""))
+                .addProvenance(new StoreProvenance("errata-register", aErrata, "")).write(aTarget);
+    }
+
+
+    private static String recordedErrata(Path aStore) throws IOException
+    {
+        try (MetadataStore opened = MetadataStore.open(aStore))
+        {
+            return opened.manifest().provenance().stream()
+                    .filter(l -> "errata-register".equals(l.source())).map(StoreProvenance::ref)
+                    .findFirst().orElse("none");
+        }
+    }
+
+
+    /**
+     * R-N19 N19-M1 (ruling (b)): a store of this build's format, seeded under the errata register
+     * before {@code ct.1}, is re-seeded at start-up WITHOUT {@code refresh} — its CT packages are
+     * carried and the CT pass unquotes {@value #QUOTED_CT} — and the next start leaves it alone.
+     * Before the fix an existing store was skipped and stayed quoted for good.
+     */
+    @Test
+    void aStoreCorrectedUnderAnotherErrataRegisterIsReseededAndItsCtUnquoted(@TempDir Path root)
+        throws IOException
+    {
+        Path pkl = pickleDir(root);
+        Path target = root.resolve("metadata-cache.zip");
+        writeStoreUnder(target, OLD_ERRATA);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pkl, target, false).run(new DefaultApplicationArguments());
+
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.INFO).stream()
+                    .anyMatch(m -> m.contains("was corrected under errata register " + OLD_ERRATA)
+                            && m.contains("re-seeding it")),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.INFO).toString());
+        }
+        try (MetadataStore opened = MetadataStore.open(target))
+        {
+            StoredCtPackage pkg = opened.ctPackage(QUOTED_CT).orElseThrow();
+            StoredTerm first = pkg.codelists().get(0).terms().get(0);
+            assertEquals("VALUE 0, MALIGNANT", first.submissionValue());
+            assertEquals("Definition 0, text", first.definition());
+            assertEquals("Codelist definition 0, text", pkg.codelists().get(0).definition());
+            assertEquals(0,
+                    pkg.codelists().stream().flatMap(c -> c.terms().stream())
+                            .filter(t -> t.submissionValue().startsWith("\"")).count(),
+                    "no submission value stays CSV-wrapped");
+            assertTrue(opened.publishedCtPackages().contains("sdtmct-2024-09-27"),
+                    "re-seeded from the configured source");
+        }
+        String current = recordedErrata(target);
+        assertNotEquals(OLD_ERRATA, current);
+        assertTrue(current.startsWith("sha256:"), current);
+
+        // the next start: the store records this build's register, so it is left alone (no loop)
+        Files.setLastModifiedTime(target, java.nio.file.attribute.FileTime.fromMillis(0));
+        initializer(pkl, target, false).run(new DefaultApplicationArguments());
+        assertEquals(0, Files.getLastModifiedTime(target).toMillis(),
+                "a store seeded under this build's register is not re-seeded");
+    }
+
+
+    /**
+     * R-N19 N19-M1: a re-seed for this build's register that fails (here: the source is missing; in
+     * a deployment an unreachable network or no API key) keeps the existing store, still published,
+     * and warns that it stays on the old register — never a failed start.
+     */
+    @Test
+    void aFailedErrataReseedKeepsTheStoreAndNamesTheRegisterItStaysOn(@TempDir Path root)
+        throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        Path target = root.resolve("metadata-cache.zip");
+        writeStoreUnder(target, OLD_ERRATA);
+        byte[] before = Files.readAllBytes(target);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            assertDoesNotThrow(() -> initializer(root.resolve("nonexistent-source"), target, false)
+                    .run(new DefaultApplicationArguments()));
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream()
+                    .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)
+                            && m.contains("did not succeed")),
+                    warnings::toString);
+        }
+        assertArrayEquals(before, Files.readAllBytes(target), "the existing store is kept as is");
+        assertEquals(target.toAbsolutePath().toString(),
+                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                "the kept store is still published");
     }
 
 

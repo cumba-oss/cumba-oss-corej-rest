@@ -70,8 +70,13 @@ corej:
   #                                 # store out of band and only points at it.
   #     refresh: false              # true re-acquires everything, ignoring what the store already
   #                                 # holds; with false an existing store is left untouched and is
-  #                                 # not re-seeded at all - EXCEPT a store of an older on-disk
-  #                                 # FORMAT, which the engine refuses outright (every run on it
+  #                                 # not re-seeded at all - EXCEPT a store corrected under another
+  #                                 # errata register than this build's (its manifest provenance
+  #                                 # 'errata-register' line; none counts as another): it is
+  #                                 # re-seeded at start-up without refresh, so the build's
+  #                                 # corrections reach it (its CT packages carried and corrected;
+  #                                 # a re-seed that fails keeps the store and WARNs) - and a store
+  #                                 # of an older on-disk FORMAT, which the engine refuses outright (every run on it
   #                                 # aborts with "must be re-seeded"): with enabled: true it is
   #                                 # re-seeded in full at start-up whatever refresh says. A store
   #                                 # format bump (3 -> 4 on 2026-09-28: the CDASH fields'
