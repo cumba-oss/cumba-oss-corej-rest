@@ -327,8 +327,9 @@ public class CorejProperties
 
         /**
          * Target store file; blank uses {@code CDISC_METADATA_STORE} / {@code
-         * cdisc.metadata.store}, then the application default
-         * ({@code ~/.cumbaDataBrowser/metadata-cache.zip}).
+         * cdisc.metadata.store}, then the application default (the store's default tier,
+         * {@code cdisc.metadata.store.default}, which {@code CorejRestApplication.main} maps onto
+         * {@code ~/.cumbaDataBrowser/metadata-cache.zip}).
          *
          * <p>
          * ⭐ This is also <b>the store every validation run reads</b>

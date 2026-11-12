@@ -61,8 +61,9 @@ corej:
   #                                 # pickles; needs CDISC_API_KEY / cdisc.library.api.key and is
   #                                 # mutually exclusive with from-dir
   #     target-store:               # the store FILE to seed; blank = CDISC_METADATA_STORE /
-  #                                 # cdisc.metadata.store, else ~/.cumbaDataBrowser/
-  #                                 # metadata-cache.zip. This is also the store every validation
+  #                                 # cdisc.metadata.store, else the application default
+  #                                 # (cdisc.metadata.store.default, mapped onto
+  #                                 # ~/.cumbaDataBrowser/metadata-cache.zip). This is also the store every validation
   #                                 # run reads, and it outranks an ambient CDISC_METADATA_STORE,
   #                                 # so seeding and validating cannot drift apart. It applies even
   #                                 # with enabled: false, for a deployment that provisions the

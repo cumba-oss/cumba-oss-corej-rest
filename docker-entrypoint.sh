@@ -68,8 +68,9 @@ fi
 #
 # A single zip FILE, read by the engine through CDISC_METADATA_STORE (env, the tier
 # operators set) or cdisc.metadata.store (sysprop) — see
-# StoreMetadataProviderFactory.resolveConfiguredFile. Left unset entirely the engine
-# falls back to ~/.cumbaDataBrowser/metadata-cache.zip, and this image's runtime
+# StoreMetadataProviderFactory.resolveConfiguredFile. Left unset entirely the service
+# falls back to its mapped default (cdisc.metadata.store.default,
+# ~/.cumbaDataBrowser/metadata-cache.zip), and this image's runtime
 # user is created with `useradd --home-dir /app`, so that resolves to
 # /app/.cumbaDataBrowser/metadata-cache.zip — an IMAGE-LAYER path outside the
 # /app/data bind mount. The store would then be discarded with every container

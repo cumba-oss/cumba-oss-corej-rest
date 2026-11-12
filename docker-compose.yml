@@ -48,8 +48,8 @@ services:
       COREJ_RULES_DIR: /app/data/rules
       COREJ_DEFINE_RULES_DIR: /app/data/rules-define
       # --- the unified CDISC metadata store: a single zip FILE, on the bind mount
-      #     so it outlives a container replacement. Left unset the engine falls back
-      #     to ~/.cumbaDataBrowser/metadata-cache.zip, and the image's runtime user
+      #     so it outlives a container replacement. Left unset the service falls back
+      #     to its mapped default ~/.cumbaDataBrowser/metadata-cache.zip, and the image's runtime user
       #     has --home-dir /app — an image-layer path OUTSIDE this mount, so the
       #     store would be lost on every rebuild and cost a full re-seed. (The
       #     retired CDISC_API_CACHE that used to sit here is read by nothing; see

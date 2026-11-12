@@ -22,6 +22,7 @@ import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
 import net.cumba.corej.rest.LogbackCapture;
+import net.cumba.datatable.metadatacache.MetadataCacheLocator;
 import net.razorvine.pickle.Pickler;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -749,7 +750,8 @@ class CacheSeedInitializerTest
 
 
     /**
-     * With nothing configured, the target is the application's default store. The source here does
+     * With nothing configured, the target is the application's default store: the store's default
+     * tier, which {@code CorejRestApplication.main} maps onto the home store. The source here does
      * not exist, so nothing is written there; the log names the target that was chosen.
      */
     @Test
@@ -758,15 +760,13 @@ class CacheSeedInitializerTest
         org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
                 "CDISC_METADATA_STORE is set — the default tier is untestable");
         System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        String savedDefault = System.getProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT);
+        Path defaultStore = root.resolve("app").resolve("metadata-cache.zip").toAbsolutePath();
+        System.setProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT, defaultStore.toString());
         CorejProperties props = new CorejProperties();
         props.getCacheSeed().setEnabled(true);
         props.getCacheSeed().setRepoUri(DEAD_FORGE);
         props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
-        Path defaultStore = net.cumba.datatable.metadatacache.MetadataCacheLocator.defaultStore()
-                .toAbsolutePath();
-        // No test seeds the default store of the redirected home, so it is not there yet:
-        // the line names the chosen target as the one being seeded.
-        assertFalse(Files.exists(defaultStore), defaultStore + " exists before the run");
         try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
                 ch.qos.logback.classic.Level.TRACE))
         {
@@ -777,6 +777,45 @@ class CacheSeedInitializerTest
                     info.stream().anyMatch(
                             m -> m.startsWith("Seeding metadata store at " + defaultStore + " ")),
                     info::toString);
+        }
+        finally
+        {
+            restoreProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT, savedDefault);
+        }
+    }
+
+
+    /**
+     * With nothing configured and no default tier mapped (an application that did not call
+     * {@code CorejRestApplication.main}'s mapping) there is nothing to seed: one warning naming the
+     * inputs, no exception out of {@code run}, nothing published.
+     */
+    @Test
+    void withNoDefaultTierNothingIsSeededAndTheWarningNamesTheInputs(@TempDir Path root)
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the default tier is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        String savedDefault = System.getProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT);
+        System.clearProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT);
+        CorejProperties props = new CorejProperties();
+        props.getCacheSeed().setEnabled(true);
+        props.getCacheSeed().setRepoUri(DEAD_FORGE);
+        props.getCacheSeed().setFromDir(root.resolve("no-such-source").toString());
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            new CacheSeedInitializer(props).run(new DefaultApplicationArguments());
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream().anyMatch(m -> m.contains("no metadata store to seed: set "
+                    + "corej.cache-seed.target-store, CDISC_METADATA_STORE, cdisc.metadata.store or "
+                    + "cdisc.metadata.store.default")), warnings::toString);
+            assertNull(System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY));
+        }
+        finally
+        {
+            restoreProperty(MetadataCacheLocator.SP_METADATA_STORE_DEFAULT, savedDefault);
         }
     }
 

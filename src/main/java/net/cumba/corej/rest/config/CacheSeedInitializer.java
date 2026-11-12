@@ -135,8 +135,9 @@ public class CacheSeedInitializer implements ApplicationRunner
     public void run(ApplicationArguments aArgs)
     {
         // Everything, including target resolution, sits inside the try: Path.of on a malformed
-        // target-store throws InvalidPathException, and an unset user.home makes the fallback
-        // throw. Both are unchecked and would otherwise escape run() and abort context startup —
+        // target-store throws InvalidPathException, and no default tier (an application that did
+        // not map cdisc.metadata.store.default) leaves nothing to seed. Both are unchecked and
+        // would otherwise escape run() and abort context startup —
         // exactly what this class promises cannot happen.
         try
         {
@@ -386,8 +387,11 @@ public class CacheSeedInitializer implements ApplicationRunner
     /**
      * The store file to seed: the explicit {@code target-store} property, else the engine's own
      * configuration ({@code CDISC_METADATA_STORE} before {@code cdisc.metadata.store} — the same
-     * order the engine reads), else the application default. Unlike a read, the target need not
-     * exist — seeding is what creates it.
+     * order the engine reads), else the application default: the store's default tier
+     * ({@code cdisc.metadata.store.default}, which {@code CorejRestApplication.main} maps onto
+     * {@code ~/.cumbaDataBrowser/metadata-cache.zip}). Unlike a read, the target need not exist —
+     * seeding is what creates it. With none of them there is nothing to seed: an
+     * {@link IllegalStateException} naming them, which {@link #run} logs.
      */
     private Path resolveTargetStore()
     {
@@ -401,7 +405,12 @@ public class CacheSeedInitializer implements ApplicationRunner
         {
             return fromEnvironment.toAbsolutePath();
         }
-        return MetadataCacheLocator.defaultStore().toAbsolutePath();
+        return MetadataCacheLocator.configuredDefaultStore().map(Path::toAbsolutePath)
+                .orElseThrow(() -> new IllegalStateException(
+                        "no metadata store to seed: set corej.cache-seed.target-store, "
+                                + MetadataCacheLocator.ENV_METADATA_STORE + ", "
+                                + MetadataCacheLocator.SP_METADATA_STORE + " or "
+                                + MetadataCacheLocator.SP_METADATA_STORE_DEFAULT));
     }
 
 
