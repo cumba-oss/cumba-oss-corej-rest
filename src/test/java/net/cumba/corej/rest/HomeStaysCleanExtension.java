@@ -23,8 +23,9 @@ import org.junit.jupiter.api.extension.ExtensionContext;
  * <p>
  * Why this exists (PLAN-define-ct-evaluation review round 1, H1): no repo sandboxed
  * {@code user.home} for its test JVMs, and pitest minions inherit nothing from Surefire's
- * {@code systemPropertyVariables}, so every fallback that resolves the app default —
- * {@code MetadataCacheLocator.defaultStore()}, {@code AppConfig.initialize()},
+ * {@code systemPropertyVariables}, so every fallback that resolved the app default — then
+ * {@code MetadataCacheLocator.defaultStore()} (removed since, with every library home default,
+ * PLAN-feature-profile-directory), {@code AppConfig.initialize()},
  * {@code DictionaryStoreLocator.createPrivateDirectories} — landed on the developer's real home
  * whenever a test (or a pitest mutant) reached it. Three leaks were found in 2026-09: a 1 KB
  * format-2 store whose provenance named a junit temp directory, a {@code config.json} holding a

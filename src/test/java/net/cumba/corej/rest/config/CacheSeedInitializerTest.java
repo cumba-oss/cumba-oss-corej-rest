@@ -25,6 +25,7 @@ import net.cumba.cdisc.metadata.store.StoreProvenance;
 import net.cumba.cdisc.metadata.store.StoredCodelist;
 import net.cumba.cdisc.metadata.store.StoredCtPackage;
 import net.cumba.cdisc.metadata.store.StoredTerm;
+import net.cumba.cdisc.metadata.store.seed.StoreErrata;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableFolderReader;
 import net.cumba.cdisc.metadata.store.seed.codetable.CodetableWorkbooks;
 import net.cumba.corej.core.metadata.store.StoreMetadataProviderFactory;
@@ -270,7 +271,7 @@ class CacheSeedInitializerTest
         // seeded under this build's errata register, so only the codetables are in question
         MetadataStoreFixtures.populatedWriter().codetables(CodetableFixtures.seeded(newer))
                 .addProvenance(
-                        new StoreProvenance("errata-register", StoreErrataProvenance.current(), ""))
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
                 .write(target);
         assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target),
                 "premise: this build does not bind a newer reader's part");

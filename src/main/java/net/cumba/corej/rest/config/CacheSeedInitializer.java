@@ -16,6 +16,7 @@ import net.cumba.cdisc.metadata.store.pickle.LocalPickleSource;
 import net.cumba.cdisc.metadata.store.pickle.PickleSource;
 import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
+import net.cumba.cdisc.metadata.store.seed.StoreErrata;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
 import net.cumba.cdisc.metadata.store.seed.WebApiStoreSeeder;
@@ -62,14 +63,13 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * ⭐ An existing store of this build's format is re-seeded too, without {@code refresh}, when it was
- * corrected under another errata register than this build's — or under none
- * ({@link StoreErrataProvenance}, R-N19 N19-M1, ruling (b)): a register change reaches a store only
- * through a seed, so without this the build's corrections (the {@code sendct-2018-12-21} CSV
- * quoting, {@code ct.1}) never reached a deployment's store. Without {@code refresh} the existing
- * store is the seed's baseline: its CT packages are carried and corrected, its products re-acquired
- * from the source. A re-seed that cannot run or fails (the source unreachable, no API key) keeps
- * the existing store, still published, and warns that it stays on the old register — never a failed
- * start.
+ * corrected under another errata register than this build's — or under none ({@link StoreErrata},
+ * R-N19 N19-M1, ruling (b)): a register change reaches a store only through a seed, so without this
+ * the build's corrections (the {@code sendct-2018-12-21} CSV quoting, {@code ct.1}) never reached a
+ * deployment's store. Without {@code refresh} the existing store is the seed's baseline: its CT
+ * packages are carried and corrected, its products re-acquired from the source. A re-seed that
+ * cannot run or fails (the source unreachable, no API key) keeps the existing store, still
+ * published, and warns that it stays on the old register — never a failed start.
  * </p>
  *
  * <p>
@@ -182,7 +182,7 @@ public class CacheSeedInitializer implements ApplicationRunner
                     LOG.info("Metadata store at {} was corrected under errata register {}, this"
                             + " build's is {}: re-seeding it (its CT packages are carried and"
                             + " corrected) so the build's corrections apply", target, staleErrata,
-                            StoreErrataProvenance.current());
+                            StoreErrata.shippedDigest());
                 }
                 else if (oldFormat.writtenByNewerBuild())
                 {
@@ -269,16 +269,15 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /**
      * The errata register the existing store records when it is not this build's
-     * ({@link StoreErrataProvenance}; {@code "none"} when it records none), else {@code null} —
-     * also when the store does not open, which keeps today's disposition (left to the run's
-     * refusal).
+     * ({@link StoreErrata}; {@code "none"} when it records none), else {@code null} — also when the
+     * store does not open, which keeps today's disposition (left to the run's refusal).
      */
     static @Nullable String staleErrataOf(Path aTarget)
     {
         try (MetadataStore opened = MetadataStore.open(aTarget))
         {
-            String recorded = StoreErrataProvenance.recorded(opened);
-            return StoreErrataProvenance.current().equals(recorded) ? null
+            String recorded = StoreErrata.recordedDigest(opened);
+            return StoreErrata.shippedDigest().equals(recorded) ? null
                     : recorded == null ? "none" : recorded;
         }
         catch (IOException | RuntimeException e)
@@ -302,7 +301,7 @@ public class CacheSeedInitializer implements ApplicationRunner
         LOG.warn("Metadata store at {} keeps errata register {}: re-seeding it under this build's"
                 + " register {} did not succeed ({}), so the build's corrections are missing from"
                 + " it until a seed does; the existing store serves as it is", aTarget,
-                aStaleErrata, StoreErrataProvenance.current(), aWhy);
+                aStaleErrata, StoreErrata.shippedDigest(), aWhy);
         publishDefaultIfUnconfigured(aTarget);
     }
 
