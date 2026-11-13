@@ -696,6 +696,131 @@ class CacheSeedInitializerTest
     }
 
 
+    /**
+     * RV-CLI-SEED M1 (a): a fresh deployment whose source is an empty (or mis-mounted) folder used
+     * to write a supplement-only store and publish it; every later start then skipped seeding
+     * because the target existed. Nothing is written now, and the next start with a real source
+     * seeds.
+     */
+    @Test
+    void aFreshDeploymentWithAnEmptySourceWritesNoStoreAndALaterStartSeeds(@TempDir Path root)
+        throws IOException
+    {
+        Path empty = Files.createDirectories(root.resolve("empty"));
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(empty, target, false).run(new DefaultApplicationArguments());
+
+            assertTrue(
+                    log.messagesAt(ch.qos.logback.classic.Level.WARN).stream()
+                            .anyMatch(m -> m.contains("yielded no metadata")
+                                    && m.contains(target + " is unchanged")),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
+        }
+        assertFalse(Files.exists(target), "an empty seed must not write a store");
+        assertOnlyTheStoreIfAny(target);
+
+        initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+        assertTrue(Files.isRegularFile(target), "the next start with a source seeds the store");
+        assertOnlyTheStoreIfAny(target);
+    }
+
+
+    /**
+     * RV-CLI-SEED M1 (b): {@code refresh=true} ignores the existing store whole, so an empty source
+     * (or one that offers CT packages only) used to REPLACE a filled store. The store keeps its
+     * bytes and is still published.
+     */
+    @Test
+    void refreshWithASourceLackingProductsKeepsAFilledStore(@TempDir Path root) throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        MetadataStoreFixtures.populatedWriter()
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
+                .write(target);
+        byte[] before = Files.readAllBytes(target);
+        Path empty = Files.createDirectories(root.resolve("empty"));
+
+        for (Path source : List.of(empty, pickleDir(root)))
+        {
+            System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+            initializer(source, target, true).run(new DefaultApplicationArguments());
+
+            assertArrayEquals(before, Files.readAllBytes(target),
+                    "a filled store is never replaced by one without products: " + source);
+            assertOnlyTheStoreIfAny(target);
+            assertEquals(target.toAbsolutePath().toString(),
+                    System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                    "the kept store is still published");
+        }
+    }
+
+
+    /**
+     * RV-CLI-SEED M1 (c), the H1 arm at start-up: a store corrected under another errata register
+     * cannot carry its products, so the automatic re-seed from a source without products used to
+     * publish a CT-only store on every upgrade start, dropping every product. The store is kept
+     * (the R-N19 contract for a re-seed that does not succeed: still published, a warning naming
+     * the register it stays on) and an ERROR names the remedy.
+     */
+    @Test
+    void aStaleErrataReseedThatWouldDropEveryProductKeepsTheStore(@TempDir Path root)
+        throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        MetadataStoreFixtures.populatedWriter()
+                .addProvenance(new StoreProvenance("errata-register", OLD_ERRATA, ""))
+                .write(target);
+        byte[] before = Files.readAllBytes(target);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+            List<String> errors = log.messagesAt(ch.qos.logback.classic.Level.ERROR);
+            assertTrue(errors.stream()
+                    .anyMatch(m -> m.contains(target + " holds 3 products and the seed holds none")
+                            && m.contains("corej.cache-seed.from-dir")),
+                    errors::toString);
+            assertTrue(
+                    log.messagesAt(ch.qos.logback.classic.Level.WARN).stream()
+                            .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
+        }
+        assertArrayEquals(before, Files.readAllBytes(target), "the existing store is kept as is");
+        assertOnlyTheStoreIfAny(target);
+        assertEquals(target.toAbsolutePath().toString(),
+                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                "the kept store is still published");
+    }
+
+
+    /** The target's directory holds the store (when there is one) and no staging file. */
+    private static void assertOnlyTheStoreIfAny(Path aTarget) throws IOException
+    {
+        if (!Files.isDirectory(aTarget.getParent()))
+        {
+            return;
+        }
+        try (var listing = Files.list(aTarget.getParent()))
+        {
+            assertEquals(Files.exists(aTarget) ? List.of(aTarget) : List.of(), listing.toList(),
+                    "no staging file may be left beside the store");
+        }
+    }
+
+
     /** {@code refresh} rebuilds even an existing store, re-acquiring everything. */
     @Test
     void refreshRebuildsAnExistingStore(@TempDir Path root) throws IOException
