@@ -461,16 +461,16 @@ public class CacheSeedInitializer implements ApplicationRunner
         if (kept && loss != null)
         {
             LOG.warn("Metadata store at {}: the re-seed under this build's errata register would"
-                    + " drop {} of the {} products the store holds, {}, while the seed reported {}"
-                    + " warnings (a failed fetch among them, see above); not published, retried at"
-                    + " the next start.", aTarget, loss.dropped().size(), loss.held(),
-                    loss.dropped(), report.warnings().size());
+                    + " drop {} of the {} the store holds, {}, while the seed reported {} (a failed"
+                    + " fetch among them, see above); not published, retried at the next start.",
+                    aTarget, NoLongerHeld.count(loss.dropped().size(), "product"), loss.held(),
+                    loss.dropped(), NoLongerHeld.count(report.warnings().size(), "warning"));
             return null;
         }
         moveAtomically(aStaging, aTarget);
         if (loss != null)
         {
-            LOG.warn("{}", loss.publishedWarning(aTarget));
+            LOG.warn("{}", loss.publishedWarning(aTarget, aOptions.refresh()));
         }
         return report;
     }
@@ -495,20 +495,45 @@ public class CacheSeedInitializer implements ApplicationRunner
         }
 
 
-        /** The WARN a published loss logs: what is gone, and how to get it back. */
-        String publishedWarning(Path aTarget)
+        /**
+         * The WARN a published loss logs: what is gone, why, and how to get it back (review
+         * RV-O21-M L7: the remedy differs by route).
+         *
+         * @param aTarget
+         *            the store
+         * @param aRefresh
+         *            whether {@code corej.cache-seed.refresh=true} (or an older build's store) made
+         *            the seed ignore the store's own products; otherwise this is the automatic
+         *            errata re-seed, published because it reported no warning
+         */
+        String publishedWarning(Path aTarget, boolean aRefresh)
         {
-            String remedy = " They are not re-acquired at the next start: restart with"
-                    + " corej.cache-seed.refresh=true once the source offers them.";
             if (newerFormat.isPresent())
             {
                 return "Metadata store at " + aTarget + " published over a format "
-                        + newerFormat.getAsInt() + " store whose products this build cannot list;"
-                        + remedy;
+                        + newerFormat.getAsInt() + " store whose products this build cannot list:"
+                        + " corej.cache-seed.refresh=true replaced it with a seed holding no"
+                        + " product.";
             }
-            return "Metadata store at " + aTarget + " published without " + dropped.size()
-                    + " of the " + held + " products the old store held: " + dropped
-                    + " — the source does not offer them (or their fetch failed)." + remedy;
+            String head = "Metadata store at " + aTarget + " published without "
+                    + count(dropped.size(), "product") + " of the " + held + " the old store held: "
+                    + dropped;
+            return aRefresh
+                    ? head + ". corej.cache-seed.refresh=true ignores the store's own products, and"
+                            + " the source does not offer these (or their fetch failed). To get"
+                            + " them back, configure a source that offers them and restart with"
+                            + " corej.cache-seed.refresh=true."
+                    : head + ". The source does not offer them, and the store's own could not be"
+                            + " carried (another errata register). They are not re-acquired at the"
+                            + " next start: restart with corej.cache-seed.refresh=true once the"
+                            + " source offers them.";
+        }
+
+
+        /** {@code aCount} with {@code aNoun}, plural unless 1. */
+        static String count(int aCount, String aNoun)
+        {
+            return aCount + " " + aNoun + (aCount == 1 ? "" : "s");
         }
     }
 

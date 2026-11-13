@@ -541,8 +541,8 @@ class CacheSeedInitializerTest
             assertTrue(warnings.stream()
                     .anyMatch(m -> m.equals("Metadata store at " + target.toAbsolutePath()
                             + " published over a format 99 store whose products this build cannot"
-                            + " list; They are not re-acquired at the next start: restart with"
-                            + " corej.cache-seed.refresh=true once the source offers them.")),
+                            + " list: corej.cache-seed.refresh=true replaced it with a seed holding"
+                            + " no product.")),
                     warnings::toString);
             assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).isEmpty(),
                     () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
@@ -848,12 +848,12 @@ class CacheSeedInitializerTest
 
             List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
             assertTrue(warnings.stream().anyMatch(m -> m.equals("Metadata store at "
-                    + target.toAbsolutePath() + " published without 3 of the 3 products the old"
+                    + target.toAbsolutePath() + " published without 3 products of the 3 the old"
                     + " store held: [models/sdtm/2-0, standards/adam/adamig-1-3,"
-                    + " standards/sdtmig/3-4] — the source does not offer them (or their fetch"
-                    + " failed). They are not re-acquired at the next start: restart with"
-                    + " corej.cache-seed.refresh=true once the source offers them.")),
-                    warnings::toString);
+                    + " standards/sdtmig/3-4]. corej.cache-seed.refresh=true ignores the store's"
+                    + " own products, and the source does not offer these (or their fetch"
+                    + " failed). To get them back, configure a source that offers them and"
+                    + " restart with corej.cache-seed.refresh=true.")), warnings::toString);
             assertTrue(
                     log.messagesAt(ch.qos.logback.classic.Level.INFO).stream()
                             .anyMatch(m -> m.startsWith("Metadata store seeded: ")),
@@ -894,10 +894,12 @@ class CacheSeedInitializerTest
 
             List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
             assertTrue(warnings.stream()
-                    .anyMatch(m -> m.contains(target + " published without 3 of the 3 products"
+                    .anyMatch(m -> m.contains(target + " published without 3 products of the 3"
                             + " the old store held: [models/sdtm/2-0, standards/adam/adamig-1-3,"
-                            + " standards/sdtmig/3-4]")
-                            && m.contains("corej.cache-seed.refresh=true")),
+                            + " standards/sdtmig/3-4]. The source does not offer them, and the"
+                            + " store's own could not be carried (another errata register).")
+                            && m.contains("restart with corej.cache-seed.refresh=true once the"
+                                    + " source offers them")),
                     warnings::toString);
             assertFalse(warnings.stream().anyMatch(m -> m.contains("keeps errata register")),
                     warnings::toString);
@@ -939,7 +941,7 @@ class CacheSeedInitializerTest
 
             List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
             assertTrue(warnings.stream()
-                    .anyMatch(m -> m.contains(target + " published without 2 of the 3 products"
+                    .anyMatch(m -> m.contains(target + " published without 2 products of the 3"
                             + " the old store held: [models/sdtm/2-0, standards/adam/adamig-1-3]")),
                     warnings::toString);
             assertFalse(warnings.stream().anyMatch(m -> m.contains("keeps errata register")),
@@ -998,9 +1000,9 @@ class CacheSeedInitializerTest
                 int round = start;
                 assertTrue(warnings.stream().anyMatch(m -> m.equals("Metadata store at "
                         + target.toAbsolutePath() + ": the re-seed under this build's errata"
-                        + " register would drop 2 of the 3 products the store holds,"
+                        + " register would drop 2 products of the 3 the store holds,"
                         + " [models/sdtm/2-0, standards/adam/adamig-1-3], while the seed reported"
-                        + " 1 warnings (a failed fetch among them, see above); not published,"
+                        + " 1 warning (a failed fetch among them, see above); not published,"
                         + " retried at the next start.")), () -> round + ": " + warnings);
                 assertTrue(
                         warnings.stream()
