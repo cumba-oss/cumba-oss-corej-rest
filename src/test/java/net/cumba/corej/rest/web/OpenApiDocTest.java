@@ -46,6 +46,25 @@ class OpenApiDocTest
 
 
     /**
+     * Review RV-O10-M M1: behind the validator SPA's nginx the request's Host is the upstream's own
+     * name; the document's server must stay the relative {@code /}, never that unresolvable URL.
+     */
+    @Test
+    void theServerIsRelativeWhateverTheHost() throws Exception
+    {
+        for (String host : new String[]
+        {
+                "corej-rest:8080", "corej-api.example.com:8443", "localhost"
+        })
+        {
+            mvc.perform(get("/v3/api-docs").header("Host", host)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.servers.length()").value(1))
+                    .andExpect(jsonPath("$.servers[0].url").value("/"));
+        }
+    }
+
+
+    /**
      * PLAN-corej-engine-sdtm-increment-gaps: the G-350 V1 store-status endpoint and the two
      * conformance fields (G-355 {@code hgncVersion}, G-350 V3 {@code codetables}) are published,
      * the contract cumba-corej-web's snapshot carries.
