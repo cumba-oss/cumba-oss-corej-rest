@@ -509,8 +509,10 @@ a JRE — so the image carries the release's bytes and no Maven runs inside the 
 | a push to main | `X.Y.Z-SNAPSHOT`, the pom's `<revision>` (moves with main), and `sha-<short commit>` (immutable) |
 
 The self-building `Dockerfile` and `docker-compose.yml` above stay for local builds from the
-sources; the two runtime stages are kept in step. `cumba-oss-corej-web`'s `docker-compose.yml`
-runs this image behind the validator SPA.
+sources; the two runtime stages are kept in step. The ready-to-run stacks of this image — alone,
+and behind the validator SPA — are in the deploy repo
+[`cumba-oss-corej-deploy`](https://github.com/cumba-oss/cumba-oss-corej-deploy) (`corej-rest/`,
+`corej-web/`).
 
 ## What is deliberately not here
 
