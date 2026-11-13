@@ -89,6 +89,15 @@ corej:
   #                                 # a NEWER build is left alone (logged at ERROR, published, every
   #                                 # run on it fails with "upgrade this service"); only an explicit
   #                                 # refresh: true replaces it, because that is a downgrade.
+  #                                 # A seed that drops products the store held (the source
+  #                                 # no longer offers them, refresh: true ignores the store's
+  #                                 # own, or a fetch failed) is PUBLISHED with a WARN naming
+  #                                 # them; they are not re-acquired at the next start - restart
+  #                                 # with refresh: true once the source offers them. The one
+  #                                 # exception is the automatic errata re-seed above: when its
+  #                                 # loss comes with seed warnings (a failed fetch among them)
+  #                                 # it keeps the store and the next start retries. A seed
+  #                                 # that yields no metadata is never published.
   #     codetables-dir:             # the folder of CDISC codetable mapping files you downloaded
   #                                 # (<ID>_Codetable_Mapping_<yyyy-MM-dd>.xlsx), read into the
   #                                 # store's codetables at seed time; blank = the existing

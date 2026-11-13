@@ -79,25 +79,31 @@ import org.springframework.stereotype.Component;
  * deployment's store. Without {@code refresh} the existing store is the seed's baseline: its CT
  * packages are carried and corrected, its products re-acquired from the source. A re-seed that
  * cannot run or fails (the source unreachable, no API key) keeps the existing store, still
- * published, and warns that it stays on the old register — never a failed start.
+ * published, and warns that it stays on the old register — never a failed start. So does a re-seed
+ * that would drop products while the seed reported warnings (a failed fetch among them: SL-Q3 (d),
+ * owner 2026-11-13), so the next start retries; one that would drop products the source simply does
+ * not offer (no seed warning) is published with a WARN naming them.
  * </p>
  *
  * <p>
  * ⭐ A seed never writes the target directly (RV-CLI-SEED M1): it seeds a staging copy beside it and
  * publishes it by one atomic move only when it yielded metadata (a product or a CT package; the
- * seed supplements alone are nothing) and drops no product the existing store held — every one is
- * seeded or carried (RV-SEEDFIX M2: a partial source, or a CDISC Library fetch that failed, over a
- * store corrected under another register) — and, over a store written by a NEWER build whose
- * products this build cannot list, holds products (RV-SEEDFIX L1, also under {@code refresh=true};
- * an OLDER build's store holds nothing this build can serve and is re-seeded once, NS5:
- * RV-SEEDFOLD-confirm MED-A). Otherwise the target is left as it was (absent, or the existing
- * store, still published) and the log says why: a WARN for a seed that yielded nothing, an ERROR
- * naming the dropped products and the remedy for one that would drop products — the stale-errata
- * re-seed above included, which then keeps the store on its old register. Onto a fresh deployment
- * (no store yet: nothing to lose) a partial seed is published, its warnings logged. Concurrent
- * starts on one store (replicas sharing a volume) never sweep each other's staging files: each
- * holds a lock beside its own for the whole seed, and only a set whose lock is free is swept
- * (RV-SEEDFIX M1; {@link #sweepStaleStaging}).
+ * seed supplements alone are nothing); a seed that yielded nothing leaves the target as it was
+ * (absent, or the existing store, still published) with a WARN. ⭐ A seed that drops products the
+ * existing store held — neither seeded nor carried (a partial source, a CDISC Library fetch that
+ * failed, or {@code refresh=true} ignoring the store's own), or one holding no product over a store
+ * a NEWER build wrote, whose products this build cannot list — is published with a WARN naming them
+ * and the remedy ({@code refresh=true} once the source offers them: a published loss is not
+ * re-acquired at the next start). The service does what its administrator configured (SL-D1, owner
+ * 2026-11-13). The one exception is the automatic stale-errata re-seed above, which nobody asked
+ * for: when its loss comes with seed warnings (a failed fetch among them) it keeps the store on its
+ * old register and the next start retries (SL-Q3 (d)). An OLDER build's store holds nothing this
+ * build can serve and is re-seeded once (NS5: RV-SEEDFOLD-confirm MED-A). Onto a fresh deployment
+ * (no store yet: nothing to lose) a partial seed is published, its warnings logged. ⚠ Unlike the
+ * CLI and the data browser, a start-up seed does not check that another writer published the store
+ * while it ran (SL-C14, a named gap). Concurrent starts on one store (replicas sharing a volume)
+ * never sweep each other's staging files: each holds a lock beside its own for the whole seed, and
+ * only a set whose lock is free is swept (RV-SEEDFIX M1; {@link #sweepStaleStaging}).
  * </p>
  *
  * <p>
@@ -299,13 +305,15 @@ public class CacheSeedInitializer implements ApplicationRunner
                     keepStaleStore(target, staleErrata, "no CDISC Library API key");
                     return;
                 }
-                report = seedStaged(new WebApiStoreSeeder(access)::seed, options);
+                report = seedStaged(new WebApiStoreSeeder(access)::seed, options,
+                        staleErrata != null);
             }
             else
             {
                 try (PickleSource source = buildSource())
                 {
-                    report = seedStaged(new PickleStoreSeeder(source)::seed, options);
+                    report = seedStaged(new PickleStoreSeeder(source)::seed, options,
+                            staleErrata != null);
                 }
             }
             if (report == null)
@@ -351,21 +359,25 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /**
      * Seeds a <b>staging</b> copy of the target beside it and publishes it by one atomic move only
-     * when the seed yielded metadata and drops none of the existing store's products (RV-CLI-SEED
-     * M1, RV-SEEDFIX M2; the rule editor's {@code StoreSeeding.run} is the precedent, which refuses
-     * an incomplete seed while a store is open). Seeding the target directly wrote a
+     * when the seed yielded metadata (RV-CLI-SEED M1). Seeding the target directly wrote a
      * supplement-only store from an empty source (which then blocked every later start's seed,
-     * "already exists"), let {@code refresh=true} replace a filled store with an empty one, and let
-     * the stale-errata re-seed drop the products of a store whose products cannot be carried
-     * (another register) that the source does not offer. The staging file is locked for the whole
-     * seed (RV-SEEDFIX M1). The report's lines are logged naming the target, never the staging
-     * file.
+     * "already exists") and let {@code refresh=true} replace a filled store with an empty one. A
+     * seed that drops products the existing store held ({@link #productsNoLongerHeld}) is published
+     * with a WARN naming them (SL-Q3 (d), owner 2026-11-13: the service does what its administrator
+     * configured), except on the automatic stale-errata re-seed when the seed reported warnings (a
+     * failed fetch among them): that one is not published, so the caller keeps the store on its old
+     * register and the next start retries. The staging file is locked for the whole seed
+     * (RV-SEEDFIX M1). The report's lines are logged naming the target, never the staging file.
      *
+     * @param aAutomaticReseed
+     *            whether this is the automatic stale-errata re-seed (nobody asked for it), not a
+     *            seed the configuration asked for ({@code refresh=true}, no store, an older
+     *            build's)
      * @return the report when the seed was published, {@code null} when it was not (logged: a seed
-     *         that yielded nothing, or one that would drop products — {@link #productLoss})
+     *         that yielded nothing, or the automatic re-seed's loss with seed warnings)
      */
     private static @Nullable StoreSeedReport seedStaged(StoreSeeding aSeeding,
-            StoreSeedOptions aOptions)
+            StoreSeedOptions aOptions, boolean aAutomaticReseed)
         throws IOException
     {
         Path target = aOptions.target().toAbsolutePath();
@@ -381,7 +393,7 @@ public class CacheSeedInitializer implements ApplicationRunner
             Path staging = lock.staging();
             try
             {
-                return seedLocked(aSeeding, aOptions, staging, target);
+                return seedLocked(aSeeding, aOptions, staging, target, aAutomaticReseed);
             }
             finally
             {
@@ -393,7 +405,7 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /** {@link #seedStaged} under the staging file's lock. */
     private static @Nullable StoreSeedReport seedLocked(StoreSeeding aSeeding,
-            StoreSeedOptions aOptions, Path aStaging, Path aTarget)
+            StoreSeedOptions aOptions, Path aStaging, Path aTarget, boolean aAutomaticReseed)
         throws IOException
     {
         HeldProducts baseline = HeldProducts.NONE;
@@ -426,8 +438,10 @@ public class CacheSeedInitializer implements ApplicationRunner
         int products = report.productsSeeded() + report.productsCarried();
         boolean nothing = products + report.ctPackagesFetched() + report.ctPackagesCarried() == 0;
         @Nullable
-        String loss = nothing ? null : productLoss(report, baseline, aStaging, aTarget);
-        String verb = nothing || loss != null ? "not written" : "seeded";
+        NoLongerHeld loss = nothing ? null : productsNoLongerHeld(report, baseline, aStaging);
+        // SL-Q3 (d): only the automatic re-seed's loss that comes with seed warnings is kept.
+        boolean kept = loss != null && aAutomaticReseed && !report.warnings().isEmpty();
+        String verb = nothing || kept ? "not written" : "seeded";
         LOG.info("Metadata store {}: {}", verb, naming(report.summary(), aStaging, aTarget));
         report.ctPackagesMissed().forEach(m -> LOG.warn("  store seed, missing: {}", m));
         report.warnings().forEach(w -> LOG.warn("  store seed: {}", naming(w, aStaging, aTarget)));
@@ -444,14 +458,60 @@ public class CacheSeedInitializer implements ApplicationRunner
                     + " repo-path; or from-api)", aTarget);
             return null;
         }
-        if (loss != null)
+        if (kept && loss != null)
         {
-            LOG.error("{}", loss);
+            LOG.warn("Metadata store at {}: the re-seed under this build's errata register would"
+                    + " drop {} of the {} products the store holds, {}, while the seed reported {}"
+                    + " warnings (a failed fetch among them, see above); not published, retried at"
+                    + " the next start.", aTarget, loss.dropped().size(), loss.held(),
+                    loss.dropped(), report.warnings().size());
             return null;
         }
         moveAtomically(aStaging, aTarget);
+        if (loss != null)
+        {
+            LOG.warn("{}", loss.publishedWarning(aTarget));
+        }
         return report;
     }
+
+    /**
+     * The products a published seed no longer holds (SL-C9): the dropped keys, or, over a NEWER
+     * build's store whose products cannot be listed, its format version.
+     *
+     * @param held
+     *            how many products the existing store held (0 for a NEWER build's store)
+     * @param dropped
+     *            the dropped product keys, sorted; empty for a NEWER build's store
+     * @param newerFormat
+     *            the NEWER build's store format; empty otherwise
+     */
+    record NoLongerHeld(int held, List<String> dropped, OptionalInt newerFormat)
+    {
+
+        NoLongerHeld
+        {
+            dropped = List.copyOf(dropped);
+        }
+
+
+        /** The WARN a published loss logs: what is gone, and how to get it back. */
+        String publishedWarning(Path aTarget)
+        {
+            String remedy = " They are not re-acquired at the next start: restart with"
+                    + " corej.cache-seed.refresh=true once the source offers them.";
+            if (newerFormat.isPresent())
+            {
+                return "Metadata store at " + aTarget + " published over a format "
+                        + newerFormat.getAsInt() + " store whose products this build cannot list;"
+                        + remedy;
+            }
+            return "Metadata store at " + aTarget + " published without " + dropped.size()
+                    + " of the " + held + " products the old store held: " + dropped
+                    + " — the source does not offer them (or their fetch failed)." + remedy;
+        }
+    }
+
 
     /**
      * The products an existing store holds, as the seed report counts them: the seed supplements
@@ -524,52 +584,36 @@ public class CacheSeedInitializer implements ApplicationRunner
 
 
     /**
-     * Why a seed must not replace the existing store, or {@code null} when it may: it would drop a
-     * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED M1: every one;
-     * RV-SEEDFIX M2: any one), or it holds no product while the store was written by a NEWER build,
-     * whose products this build cannot list (RV-SEEDFIX L1, also under {@code refresh=true}'s
-     * deliberate replacement). No existing store, or an older build's: nothing to lose.
+     * The products a seed would no longer hold ({@link NoLongerHeld}), or {@code null} when it
+     * keeps them all: a product the store holds that is neither seeded nor carried (RV-CLI-SEED M1:
+     * every one; RV-SEEDFIX M2: any one), or a seed holding no product over a store a NEWER build
+     * wrote, whose products this build cannot list (RV-SEEDFIX L1, reachable only under
+     * {@code refresh=true}). No existing store, or an older build's: nothing to lose.
      *
      * @throws IOException
      *             the staged store did not open
      */
-    static @Nullable String productLoss(StoreSeedReport aReport, HeldProducts aBaseline,
-            Path aStaged, Path aTarget)
+    static @Nullable NoLongerHeld productsNoLongerHeld(StoreSeedReport aReport,
+            HeldProducts aBaseline, Path aStaged)
         throws IOException
     {
         int staged = aReport.productsSeeded() + aReport.productsCarried();
-        String remedy = " Configure a source that offers them (corej.cache-seed.from-dir with the"
-                + " standards pickles, the pickle archive, or corej.cache-seed.from-api once every"
-                + " fetch succeeds), or delete the store to drop them deliberately; then restart.";
         if (aBaseline.newerFormat().isPresent())
         {
-            return staged > 0 ? null
-                    : "Metadata store at " + aTarget + " is a format "
-                            + aBaseline.newerFormat().getAsInt() + " store, whose products this"
-                            + " build cannot list, and the seed holds no product: publishing it"
-                            + " would replace them with none, so the store is unchanged." + remedy;
+            return staged > 0 ? null : new NoLongerHeld(0, List.of(), aBaseline.newerFormat());
         }
         if (aBaseline.keys().isEmpty())
         {
             return null;
         }
-        if (staged == 0)
-        {
-            return "Metadata store at " + aTarget + " holds " + aBaseline.keys().size()
-                    + " products and the seed holds none: publishing it would drop every one of"
-                    + " them, so the store is unchanged. The seed source offers no product, and"
-                    + " the store's own cannot be carried (they were corrected under another"
-                    + " errata register, or corej.cache-seed.refresh=true ignores them)." + remedy;
-        }
         Set<String> dropped = new TreeSet<>(aBaseline.keys());
-        dropped.removeAll(productKeys(aStaged));
+        if (staged > 0)
+        {
+            dropped.removeAll(productKeys(aStaged));
+        }
         return dropped.isEmpty() ? null
-                : "Metadata store at " + aTarget + " holds " + aBaseline.keys().size()
-                        + " products and the seed would drop " + dropped.size() + " of them, "
-                        + dropped + ": the source does not offer them and the store's own cannot"
-                        + " be carried (they were corrected under another errata register,"
-                        + " corej.cache-seed.refresh=true ignores them, or their fetch failed), so"
-                        + " the store is unchanged." + remedy;
+                : new NoLongerHeld(aBaseline.keys().size(), List.copyOf(dropped),
+                        OptionalInt.empty());
     }
 
 

@@ -529,11 +529,29 @@ class CacheSeedInitializerTest
         assertTrue(String.valueOf(meta.getReason()).contains("Upgrade this service"),
                 meta.getReason());
 
-        // RV-SEEDFIX L1: the deliberate downgrade needs a seed that holds products - a CT-only
-        // one would replace whatever products the newer store holds with none
-        initializer(pkl, target, true).run(new DefaultApplicationArguments());
-        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(target)),
-                "refresh=true with a source without products keeps the newer store");
+        // SL-Q3 (d), owner 2026-11-13 (was RV-SEEDFIX L1's refusal): refresh=true is the
+        // administrator's explicit choice, so a CT-only seed replaces the newer store too, with a
+        // WARN that names what it cannot list
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pkl, target, true).run(new DefaultApplicationArguments());
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream()
+                    .anyMatch(m -> m.equals("Metadata store at " + target.toAbsolutePath()
+                            + " published over a format 99 store whose products this build cannot"
+                            + " list; They are not re-acquired at the next start: restart with"
+                            + " corej.cache-seed.refresh=true once the source offers them.")),
+                    warnings::toString);
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).isEmpty(),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
+        }
+        try (MetadataStore opened = MetadataStore.open(target))
+        {
+            assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages(),
+                    "refresh=true published the CT-only seed over the newer store");
+        }
         assertNoStagingBeside(target);
 
         initializer(productPickleDir(root), target, true).run(new DefaultApplicationArguments());
@@ -632,6 +650,20 @@ class CacheSeedInitializerTest
                 .publishedCtPackages(List.of(QUOTED_CT))
                 .addProvenance(new StoreProvenance("pickle", "an earlier seed", ""))
                 .addProvenance(new StoreProvenance("errata-register", aErrata, "")).write(aTarget);
+    }
+
+
+    /**
+     * The populated fixture store corrected under {@link #OLD_ERRATA}, publishing only the CT
+     * packages it holds: the fixture's published-only package would make every seed warn that it is
+     * not obtainable, and SL-Q3 (d) decides the automatic re-seed by its warnings.
+     */
+    private static MetadataStoreWriter staleStoreWithoutUnobtainableCt()
+    {
+        return MetadataStoreFixtures.populatedWriter()
+                .publishedCtPackages(List.of(MetadataStoreFixtures.PKG_SDTM_1,
+                        MetadataStoreFixtures.PKG_SDTM_2, MetadataStoreFixtures.PKG_QSFT))
+                .addProvenance(new StoreProvenance("errata-register", OLD_ERRATA, ""));
     }
 
 
@@ -764,11 +796,11 @@ class CacheSeedInitializerTest
 
     /**
      * RV-CLI-SEED M1 (b): {@code refresh=true} ignores the existing store whole, so an empty source
-     * (or one that offers CT packages only) used to REPLACE a filled store. The store keeps its
-     * bytes and is still published.
+     * used to REPLACE a filled store. The store keeps its bytes and is still published: a seed that
+     * yields nothing is never published (SL-Q3, unchanged by (d)).
      */
     @Test
-    void refreshWithASourceLackingProductsKeepsAFilledStore(@TempDir Path root) throws IOException
+    void refreshWithAnEmptySourceKeepsAFilledStore(@TempDir Path root) throws IOException
     {
         org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
                 "CDISC_METADATA_STORE is set — the publication branch is untestable");
@@ -781,57 +813,11 @@ class CacheSeedInitializerTest
         byte[] before = Files.readAllBytes(target);
         Path empty = Files.createDirectories(root.resolve("empty"));
 
-        for (Path source : List.of(empty, pickleDir(root)))
-        {
-            System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
-            initializer(source, target, true).run(new DefaultApplicationArguments());
-
-            assertArrayEquals(before, Files.readAllBytes(target),
-                    "a filled store is never replaced by one without products: " + source);
-            assertOnlyTheStoreIfAny(target);
-            assertEquals(target.toAbsolutePath().toString(),
-                    System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
-                    "the kept store is still published");
-        }
-    }
-
-
-    /**
-     * RV-CLI-SEED M1 (c), the H1 arm at start-up: a store corrected under another errata register
-     * cannot carry its products, so the automatic re-seed from a source without products used to
-     * publish a CT-only store on every upgrade start, dropping every product. The store is kept
-     * (the R-N19 contract for a re-seed that does not succeed: still published, a warning naming
-     * the register it stays on) and an ERROR names the remedy.
-     */
-    @Test
-    void aStaleErrataReseedThatWouldDropEveryProductKeepsTheStore(@TempDir Path root)
-        throws IOException
-    {
-        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
-                "CDISC_METADATA_STORE is set — the publication branch is untestable");
         System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
-        Path target = root.resolve("store").resolve("metadata-cache.zip");
-        Files.createDirectories(target.getParent());
-        MetadataStoreFixtures.populatedWriter()
-                .addProvenance(new StoreProvenance("errata-register", OLD_ERRATA, ""))
-                .write(target);
-        byte[] before = Files.readAllBytes(target);
-        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
-                ch.qos.logback.classic.Level.TRACE))
-        {
-            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+        initializer(empty, target, true).run(new DefaultApplicationArguments());
 
-            List<String> errors = log.messagesAt(ch.qos.logback.classic.Level.ERROR);
-            assertTrue(errors.stream()
-                    .anyMatch(m -> m.contains(target + " holds 3 products and the seed holds none")
-                            && m.contains("corej.cache-seed.from-dir")),
-                    errors::toString);
-            assertTrue(
-                    log.messagesAt(ch.qos.logback.classic.Level.WARN).stream()
-                            .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)),
-                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
-        }
-        assertArrayEquals(before, Files.readAllBytes(target), "the existing store is kept as is");
+        assertArrayEquals(before, Files.readAllBytes(target),
+                "a filled store is never replaced by an empty seed");
         assertOnlyTheStoreIfAny(target);
         assertEquals(target.toAbsolutePath().toString(),
                 System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
@@ -840,15 +826,58 @@ class CacheSeedInitializerTest
 
 
     /**
-     * RV-SEEDFIX M2 (coordinator ruling, precedent: the rule editor refuses an incomplete seed
-     * while a store is open): the automatic stale-errata re-seed from a source that offers SOME of
-     * the store's products (here one of three; in a deployment a partial pickle folder or a CDISC
-     * Library fetch that failed) used to publish a store without the rest. It keeps the store
-     * instead (the R-N19 contract: still published, a warning naming the register it stays on), and
-     * an ERROR names the dropped products and the remedy.
+     * SL-Q3 (d), owner 2026-11-13 (was the RV-CLI-SEED M1 (b) refusal): {@code refresh=true} is the
+     * administrator's choice, so a source offering CT packages only replaces a filled store; a WARN
+     * names every product the new store no longer holds and the remedy, the INFO says "seeded", and
+     * nothing is logged at ERROR.
      */
     @Test
-    void aStaleErrataReseedThatWouldDropSomeProductsKeepsTheStore(@TempDir Path root)
+    void refreshWithASourceWithoutProductsIsPublishedWithAWarning(@TempDir Path root)
+        throws IOException
+    {
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        MetadataStoreFixtures.populatedWriter()
+                .addProvenance(
+                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
+                .write(target);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pickleDir(root), target, true).run(new DefaultApplicationArguments());
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream().anyMatch(m -> m.equals("Metadata store at "
+                    + target.toAbsolutePath() + " published without 3 of the 3 products the old"
+                    + " store held: [models/sdtm/2-0, standards/adam/adamig-1-3,"
+                    + " standards/sdtmig/3-4] — the source does not offer them (or their fetch"
+                    + " failed). They are not re-acquired at the next start: restart with"
+                    + " corej.cache-seed.refresh=true once the source offers them.")),
+                    warnings::toString);
+            assertTrue(
+                    log.messagesAt(ch.qos.logback.classic.Level.INFO).stream()
+                            .anyMatch(m -> m.startsWith("Metadata store seeded: ")),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.INFO).toString());
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).isEmpty(),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
+        }
+        try (MetadataStore opened = MetadataStore.open(target))
+        {
+            assertFalse(opened.product("standards/sdtmig/3-4").isPresent(), "published");
+            assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages());
+        }
+        assertOnlyTheStoreIfAny(target);
+    }
+
+
+    /**
+     * SL-Q3 (d), owner 2026-11-13 (was the RV-CLI-SEED M1 (c) refusal): a store corrected under
+     * another errata register cannot carry its products, so the automatic re-seed from a source
+     * that offers none drops every one. With no seed warning the loss comes from the configured
+     * source, not an outage: published, a WARN naming every product, no "keeps errata register".
+     */
+    @Test
+    void aStaleErrataReseedThatDropsEveryProductWithoutSeedWarningsIsPublished(@TempDir Path root)
         throws IOException
     {
         org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
@@ -856,9 +885,51 @@ class CacheSeedInitializerTest
         System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
         Path target = root.resolve("store").resolve("metadata-cache.zip");
         Files.createDirectories(target.getParent());
-        MetadataStoreFixtures.populatedWriter()
-                .addProvenance(new StoreProvenance("errata-register", OLD_ERRATA, ""))
-                .write(target);
+        staleStoreWithoutUnobtainableCt().write(target);
+        byte[] before = Files.readAllBytes(target);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream()
+                    .anyMatch(m -> m.contains(target + " published without 3 of the 3 products"
+                            + " the old store held: [models/sdtm/2-0, standards/adam/adamig-1-3,"
+                            + " standards/sdtmig/3-4]")
+                            && m.contains("corej.cache-seed.refresh=true")),
+                    warnings::toString);
+            assertFalse(warnings.stream().anyMatch(m -> m.contains("keeps errata register")),
+                    warnings::toString);
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).isEmpty(),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
+        }
+        assertFalse(java.util.Arrays.equals(before, Files.readAllBytes(target)), "published");
+        assertNotEquals(OLD_ERRATA, recordedErrata(target));
+        assertOnlyTheStoreIfAny(target);
+        assertEquals(target.toAbsolutePath().toString(),
+                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                "the published store is published for the engine");
+    }
+
+
+    /**
+     * SL-Q3 (d), owner 2026-11-13 (was the RV-SEEDFIX M2 refusal): the automatic stale-errata
+     * re-seed from a source that offers SOME of the store's products (here one of three: a partial
+     * pickle folder) with no seed warning is published, a WARN naming the two dropped products and
+     * the remedy; it is not a "keeps errata register" case, and the next start skips the store
+     * (this build's register now), so the WARN's remedy is the way back.
+     */
+    @Test
+    void aStaleErrataReseedThatDropsSomeProductsWithoutSeedWarningsIsPublished(@TempDir Path root)
+        throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        staleStoreWithoutUnobtainableCt().write(target);
         byte[] before = Files.readAllBytes(target);
         try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
                 ch.qos.logback.classic.Level.TRACE))
@@ -866,23 +937,91 @@ class CacheSeedInitializerTest
             initializer(productPickleDir(root), target, false)
                     .run(new DefaultApplicationArguments());
 
-            List<String> errors = log.messagesAt(ch.qos.logback.classic.Level.ERROR);
-            assertTrue(errors.stream()
-                    .anyMatch(m -> m
-                            .contains(target + " holds 3 products and the seed would drop 2"
-                                    + " of them, [models/sdtm/2-0, standards/adam/adamig-1-3]")
-                            && m.contains("corej.cache-seed.from-dir")),
-                    errors::toString);
-            assertTrue(
-                    log.messagesAt(ch.qos.logback.classic.Level.WARN).stream()
-                            .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)),
-                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
+            List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+            assertTrue(warnings.stream()
+                    .anyMatch(m -> m.contains(target + " published without 2 of the 3 products"
+                            + " the old store held: [models/sdtm/2-0, standards/adam/adamig-1-3]")),
+                    warnings::toString);
+            assertFalse(warnings.stream().anyMatch(m -> m.contains("keeps errata register")),
+                    warnings::toString);
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).isEmpty(),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
         }
-        assertArrayEquals(before, Files.readAllBytes(target), "the existing store is kept as is");
+        assertFalse(java.util.Arrays.equals(before, Files.readAllBytes(target)), "published");
+        try (MetadataStore opened = MetadataStore.open(target))
+        {
+            assertTrue(opened.product("standards/sdtmig/3-4").isPresent());
+            assertFalse(opened.product("models/sdtm/2-0").isPresent());
+        }
         assertOnlyTheStoreIfAny(target);
-        assertEquals(target.toAbsolutePath().toString(),
-                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
-                "the kept store is still published");
+
+        // the next start: this build's register, so the store is left alone (the loss stays)
+        Files.setLastModifiedTime(target, java.nio.file.attribute.FileTime.fromMillis(0));
+        initializer(productPickleDir(root), target, false).run(new DefaultApplicationArguments());
+        assertEquals(0, Files.getLastModifiedTime(target).toMillis(),
+                "a published loss is not re-seeded at the next start");
+    }
+
+
+    /**
+     * SL-Q3 (d), owner 2026-11-13: the automatic stale-errata re-seed whose loss comes with seed
+     * warnings (here an excluded CT package; in a deployment a failed fetch among them) is not
+     * published: the kept WARN names the products, the caller's "keeps errata register" WARN
+     * follows, the INFO says "not written", the store keeps its bytes, and the next start re-seeds.
+     */
+    @Test
+    void aStaleErrataReseedThatDropsProductsWithSeedWarningsKeepsTheStoreAndRetries(
+            @TempDir Path root)
+        throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        staleStoreWithoutUnobtainableCt().write(target);
+        byte[] before = Files.readAllBytes(target);
+        Path pkl = productPickleDir(root);
+        Map<String, Object> invalid = new LinkedHashMap<>();
+        invalid.put("package", "Xct-2024-09-27");
+        invalid.put("codelists", List.of());
+        Files.write(pkl.resolve("Xct-2024-09-27.pkl"), new Pickler().dumps(invalid));
+
+        for (int start = 1; start <= 2; start++)
+        {
+            try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                    ch.qos.logback.classic.Level.TRACE))
+            {
+                initializer(pkl, target, false).run(new DefaultApplicationArguments());
+
+                List<String> warnings = log.messagesAt(ch.qos.logback.classic.Level.WARN);
+                int round = start;
+                assertTrue(warnings.stream().anyMatch(m -> m.equals("Metadata store at "
+                        + target.toAbsolutePath() + ": the re-seed under this build's errata"
+                        + " register would drop 2 of the 3 products the store holds,"
+                        + " [models/sdtm/2-0, standards/adam/adamig-1-3], while the seed reported"
+                        + " 1 warnings (a failed fetch among them, see above); not published,"
+                        + " retried at the next start.")), () -> round + ": " + warnings);
+                assertTrue(
+                        warnings.stream()
+                                .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)
+                                        && m.contains("the seed was not published")),
+                        () -> round + ": " + warnings);
+                assertTrue(
+                        log.messagesAt(ch.qos.logback.classic.Level.INFO).stream()
+                                .anyMatch(m -> m.startsWith("Metadata store not written: ")),
+                        () -> log.messagesAt(ch.qos.logback.classic.Level.INFO).toString());
+                assertTrue(
+                        log.messagesAt(ch.qos.logback.classic.Level.INFO).stream()
+                                .anyMatch(m -> m.contains("re-seeding it")),
+                        () -> round + ": the start re-seeds again");
+            }
+            assertArrayEquals(before, Files.readAllBytes(target), "the store is kept as is");
+            assertOnlyTheStoreIfAny(target);
+            assertEquals(target.toAbsolutePath().toString(),
+                    System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                    "the kept store is still published");
+        }
     }
 
 

@@ -295,6 +295,19 @@ and **hyphens removed** — `corej.sessions.dir` is `COREJ_SESSIONS_DIR`, but
 `spring.application.name` is `corej-cdisc-rest` and the config prefix is `corej:`. Both are
 **deliberately not renamed** — they are wire- and ops-visible identifiers, not namespace tokens.
 
+## A start-up seed that drops products
+
+A start-up seed never writes the store in place: it seeds a copy beside it and publishes that copy
+only when it yielded metadata — a seed that yields nothing (a wrong folder, tag or key) leaves the
+store as it was, with a WARN. A seed that drops products the store held (the source no longer
+offers them, `corej.cache-seed.refresh=true` ignores the store's own, or a CDISC Library fetch
+failed) **is published**, with a WARN naming the products the new store no longer holds; they are
+not re-acquired at the next start, so restart with `corej.cache-seed.refresh=true` once the source
+offers them. The one exception is the automatic re-seed on the first start after an upgrade that
+changed the errata register: when its loss comes with seed warnings (a failed fetch among them),
+the store is kept on its old register and the next start retries. Unlike the CLI and the data
+browser, a start-up seed does not check whether another program published the store while it ran.
+
 ## The metadata store's codetables
 
 The CDISC codetable rules read the store's codetables part, seeded from the codetable mapping files
