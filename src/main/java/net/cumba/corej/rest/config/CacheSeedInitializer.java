@@ -87,15 +87,17 @@ import org.springframework.stereotype.Component;
  * publishes it by one atomic move only when it yielded metadata (a product or a CT package; the
  * seed supplements alone are nothing) and drops no product the existing store held — every one is
  * seeded or carried (RV-SEEDFIX M2: a partial source, or a CDISC Library fetch that failed, over a
- * store corrected under another register) — and, over a store of another format whose products this
- * build cannot list, holds products (RV-SEEDFIX L1, also under {@code refresh=true}). Otherwise the
- * target is left as it was (absent, or the existing store, still published) and the log says why: a
- * WARN for a seed that yielded nothing, an ERROR naming the dropped products and the remedy for one
- * that would drop products — the stale-errata re-seed above included, which then keeps the store on
- * its old register. Onto a fresh deployment (no store yet: nothing to lose) a partial seed is
- * published, its warnings logged. Concurrent starts on one store (replicas sharing a volume) never
- * sweep each other's staging files: each holds a lock beside its own for the whole seed, and only a
- * day-old one whose lock is free is swept (RV-SEEDFIX M1).
+ * store corrected under another register) — and, over a store written by a NEWER build whose
+ * products this build cannot list, holds products (RV-SEEDFIX L1, also under {@code refresh=true};
+ * an OLDER build's store holds nothing this build can serve and is re-seeded once, NS5:
+ * RV-SEEDFOLD-confirm MED-A). Otherwise the target is left as it was (absent, or the existing
+ * store, still published) and the log says why: a WARN for a seed that yielded nothing, an ERROR
+ * naming the dropped products and the remedy for one that would drop products — the stale-errata
+ * re-seed above included, which then keeps the store on its old register. Onto a fresh deployment
+ * (no store yet: nothing to lose) a partial seed is published, its warnings logged. Concurrent
+ * starts on one store (replicas sharing a volume) never sweep each other's staging files: each
+ * holds a lock beside its own for the whole seed, and only a set whose lock is free is swept
+ * (RV-SEEDFIX M1; {@link #sweepStaleStaging}).
  * </p>
  *
  * <p>
@@ -179,10 +181,24 @@ public class CacheSeedInitializer implements ApplicationRunner
     private static final String STAGING_TAIL = "\\.(\\d+)\\.staging(?:\\d+\\.seeding|\\.lock)?";
 
     /**
-     * How old a staging file must be before a later start may sweep it, its lock aside (RV-SEEDFIX
-     * M1, belt and braces): no seed runs this long.
+     * How old a staging set's LOCK file must be before a later start may sweep the set, its lock
+     * free (RV-SEEDFOLD-confirm L-a, L-d). Judged by the lock file, which each seed creates fresh
+     * and never copies: on Windows the baseline copy keeps the store's own mtime (CopyFileEx), so
+     * the staging file can look as old as the store while its seed is live. A free lock proves the
+     * seed dead where the file system shares its locks; the hour is the margin for one that does
+     * not (host-local locks: NFS {@code local_lock}, an SMB share with locking off), where a free
+     * lock proves nothing about another host. ⚠ The trade-off: on such a share a seed on another
+     * replica that takes longer than an hour can lose its staging files to a sweep (a seed takes
+     * minutes).
      */
-    private static final java.time.Duration STAGING_STALE_AFTER = java.time.Duration.ofHours(24);
+    private static final java.time.Duration LOCKED_STALE_AFTER = java.time.Duration.ofHours(1);
+
+    /**
+     * How old every file of a staging set WITHOUT a lock file must be before a later start may
+     * sweep it (RV-SEEDFIX M1): a seed between creating its staging file and its lock (the staging
+     * file is fresh then), or a leftover whose lock is gone. No seed runs this long.
+     */
+    private static final java.time.Duration UNLOCKED_STALE_AFTER = java.time.Duration.ofHours(24);
 
     private final CorejProperties.CacheSeed config;
 
@@ -442,17 +458,21 @@ public class CacheSeedInitializer implements ApplicationRunner
      * aside (they complete a store, they are not one).
      *
      * @param keys
-     *            the held product keys, sorted; empty for a store of another format
-     * @param otherFormat
-     *            the store's format version when it is not this build's ({@code 0}: this build's,
-     *            or no store): its products cannot be listed, so it counts as holding some
-     *            (RV-SEEDFIX L1)
+     *            the held product keys, sorted; empty for a store written by a newer build
+     * @param newerFormat
+     *            the store's format version when a NEWER build wrote it: its products cannot be
+     *            listed, so it counts as holding some (RV-SEEDFIX L1); empty for this build's
+     *            format, an older one, or no store (RV-SEEDFOLD-confirm L-f: an explicit signal,
+     *            never a sentinel version)
      */
-    record HeldProducts(Set<String> keys, int otherFormat)
+    record HeldProducts(Set<String> keys, OptionalInt newerFormat)
     {
 
-        /** No store, or one that does not open (unreadable): nothing this build could serve. */
-        static final HeldProducts NONE = new HeldProducts(Set.of(), 0);
+        /**
+         * No store, an OLDER build's store, or one that does not open (unreadable): nothing this
+         * build could serve.
+         */
+        static final HeldProducts NONE = new HeldProducts(Set.of(), OptionalInt.empty());
 
         HeldProducts
         {
@@ -461,19 +481,23 @@ public class CacheSeedInitializer implements ApplicationRunner
     }
 
     /**
-     * The products the existing store holds ({@link HeldProducts}). A store of another format
-     * (newer or older) holds products this build cannot list; a store that does not open otherwise
-     * (unreadable, not a store) counts as holding none: this build cannot serve them.
+     * The products the existing store holds ({@link HeldProducts}). A store written by a NEWER
+     * build holds products this build cannot list (RV-SEEDFIX L1); an OLDER build's store holds
+     * nothing this build can serve (the engine refuses it and the seed re-acquires it in full: NS5,
+     * "re-seeded once", RV-SEEDFOLD-confirm MED-A), nor does a store that does not open otherwise
+     * (unreadable, not a store).
      */
     private static HeldProducts heldProducts(Path aStore)
     {
         try
         {
-            return new HeldProducts(productKeys(aStore), 0);
+            return new HeldProducts(productKeys(aStore), OptionalInt.empty());
         }
         catch (StoreFormatException e)
         {
-            return new HeldProducts(Set.of(), e.foundVersion());
+            return e.writtenByNewerBuild()
+                    ? new HeldProducts(Set.of(), OptionalInt.of(e.foundVersion()))
+                    : HeldProducts.NONE;
         }
         catch (IOException | RuntimeException e)
         {
@@ -502,9 +526,9 @@ public class CacheSeedInitializer implements ApplicationRunner
     /**
      * Why a seed must not replace the existing store, or {@code null} when it may: it would drop a
      * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED M1: every one;
-     * RV-SEEDFIX M2: any one), or it holds no product while the store is of another format whose
-     * products this build cannot list (RV-SEEDFIX L1, also under {@code refresh=true}'s deliberate
-     * replacement). No existing store: nothing to lose.
+     * RV-SEEDFIX M2: any one), or it holds no product while the store was written by a NEWER build,
+     * whose products this build cannot list (RV-SEEDFIX L1, also under {@code refresh=true}'s
+     * deliberate replacement). No existing store, or an older build's: nothing to lose.
      *
      * @throws IOException
      *             the staged store did not open
@@ -517,13 +541,13 @@ public class CacheSeedInitializer implements ApplicationRunner
         String remedy = " Configure a source that offers them (corej.cache-seed.from-dir with the"
                 + " standards pickles, the pickle archive, or corej.cache-seed.from-api once every"
                 + " fetch succeeds), or delete the store to drop them deliberately; then restart.";
-        if (aBaseline.otherFormat() != 0)
+        if (aBaseline.newerFormat().isPresent())
         {
             return staged > 0 ? null
-                    : "Metadata store at " + aTarget + " is a format " + aBaseline.otherFormat()
-                            + " store, whose products this build cannot list, and the seed holds"
-                            + " no product: publishing it would replace them with none, so the"
-                            + " store is unchanged." + remedy;
+                    : "Metadata store at " + aTarget + " is a format "
+                            + aBaseline.newerFormat().getAsInt() + " store, whose products this"
+                            + " build cannot list, and the seed holds no product: publishing it"
+                            + " would replace them with none, so the store is unchanged." + remedy;
         }
         if (aBaseline.keys().isEmpty())
         {
@@ -563,10 +587,10 @@ public class CacheSeedInitializer implements ApplicationRunner
     /**
      * Removes the staging files an earlier start left beside {@code aTarget} (killed mid-seed, so
      * its {@code finally} never ran). Only this class's names for this target match
-     * ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), and a match
-     * is removed only when it is a day old and its lock is free (RV-SEEDFIX M1): a live seed holds
-     * its lock, and a concurrent one (a second replica on a shared volume, a CLI seed of the same
-     * store) must never lose its baseline.
+     * ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), judged as a
+     * SET per staging number ({@link #staleSet}): a live seed holds its lock, and a concurrent one
+     * (a second replica on a shared volume, a CLI seed of the same store) must never lose its
+     * baseline (RV-SEEDFIX M1). The lock file goes last.
      */
     private static void sweepStaleStaging(Path aTarget)
     {
@@ -577,8 +601,6 @@ public class CacheSeedInitializer implements ApplicationRunner
         }
         String name = aTarget.getFileName().toString();
         Pattern ours = Pattern.compile(Pattern.quote(name) + STAGING_TAIL);
-        java.nio.file.attribute.FileTime staleBefore = java.nio.file.attribute.FileTime
-                .from(Instant.now().minus(STAGING_STALE_AFTER));
         List<Path> siblings;
         try (var listing = Files.list(dir))
         {
@@ -589,24 +611,52 @@ public class CacheSeedInitializer implements ApplicationRunner
             LOG.debug("Stale staging files beside {} not swept", aTarget, e);
             return;
         }
+        Map<String, List<Path>> sets = new TreeMap<>();
         for (Path sibling : siblings)
         {
             Matcher match = ours.matcher(sibling.getFileName().toString());
-            if (match.matches() && olderThan(sibling, staleBefore) && !StagingLock.isHeld(dir
-                    .resolve(name + "." + match.group(1) + STAGING_SUFFIX + STAGING_LOCK_SUFFIX)))
+            if (match.matches())
             {
-                deleteQuietly(sibling);
+                sets.computeIfAbsent(match.group(1), _ -> new java.util.ArrayList<>()).add(sibling);
             }
         }
+        Instant now = Instant.now();
+        sets.forEach((number, files) ->
+        {
+            Path lock = dir.resolve(name + "." + number + STAGING_SUFFIX + STAGING_LOCK_SUFFIX);
+            if (staleSet(lock, files, now))
+            {
+                files.stream().filter(file -> !file.equals(lock))
+                        .forEach(CacheSeedInitializer::deleteQuietly);
+                deleteQuietly(lock);
+            }
+        });
+    }
+
+
+    /**
+     * Whether a staging set may be swept. With a lock file: when the lock is free and the LOCK file
+     * is {@link #LOCKED_STALE_AFTER an hour} old, however young or old the staging file
+     * (RV-SEEDFOLD-confirm L-a, L-d). Without one: when every file of the set is
+     * {@link #UNLOCKED_STALE_AFTER a day} old. A file whose age cannot be read is young.
+     */
+    private static boolean staleSet(Path aLock, List<Path> aFiles, Instant aNow)
+    {
+        if (Files.exists(aLock, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+        {
+            return olderThan(aLock, aNow.minus(LOCKED_STALE_AFTER)) && !StagingLock.isHeld(aLock);
+        }
+        Instant before = aNow.minus(UNLOCKED_STALE_AFTER);
+        return aFiles.stream().allMatch(file -> olderThan(file, before));
     }
 
 
     /** Whether {@code aFile} was last modified before {@code aTime}; unknown: not. */
-    private static boolean olderThan(Path aFile, java.nio.file.attribute.FileTime aTime)
+    private static boolean olderThan(Path aFile, Instant aTime)
     {
         try
         {
-            return Files.getLastModifiedTime(aFile).compareTo(aTime) < 0;
+            return Files.getLastModifiedTime(aFile).toInstant().isBefore(aTime);
         }
         catch (IOException | RuntimeException _)
         {
@@ -619,11 +669,20 @@ public class CacheSeedInitializer implements ApplicationRunner
      * concurrent start's sweep leaves its staging files alone. A file of its own, not the staging
      * file: the baseline copy and the seeder's atomic write REPLACE the staging file (a lock does
      * not follow the name), and on Windows a locked file can be neither read through another handle
-     * (the seeder's) nor moved (the publication). Where the file system has no locks the seed goes
-     * on unlocked, and the sweep's age floor still keeps a live seed's files.
+     * (the seeder's) nor moved (the publication). Where the lock cannot be taken (a file system
+     * without locks) the seed goes on unlocked, with a warning: still correct, only unprotected
+     * against a concurrent sweep, which then judges the set by its lock file's age
+     * ({@link #LOCKED_STALE_AFTER}); a lock file that cannot be probed counts as held.
      */
     private static final class StagingLock implements AutoCloseable
     {
+
+        /**
+         * The lock files this JVM holds (RV-SEEDFOLD-confirm L-b), consulted before any probe: on
+         * POSIX, closing a probe's channel on a file releases EVERY lock this JVM holds on it, so a
+         * sweep in this JVM must never probe a lock of this JVM's own.
+         */
+        private static final Set<Path> HELD = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         private final Path staging;
 
@@ -666,36 +725,50 @@ public class CacheSeedInitializer implements ApplicationRunner
         }
 
 
-        /** Creates and locks {@code <aStaging>.lock}. */
+        /**
+         * Creates {@code <aStaging>.lock}, records it as held by this JVM and locks it, blocking:
+         * the file is fresh and uniquely named, so only a passing probe can hold it, and only for
+         * an instant (RV-SEEDFOLD-confirm L-e). A lock that cannot be taken is a warning, not a
+         * failure.
+         */
         private static StagingLock hold(Path aStaging) throws IOException
         {
             Path file = aStaging.resolveSibling(aStaging.getFileName() + STAGING_LOCK_SUFFIX);
             java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
                     java.nio.file.StandardOpenOption.CREATE_NEW,
                     java.nio.file.StandardOpenOption.WRITE);
+            HELD.add(key(file));
             try
             {
-                if (channel.tryLock() == null)
-                {
-                    LOG.debug("{} is locked elsewhere", file);
-                }
+                channel.lock();
             }
             catch (IOException | RuntimeException e)
             {
-                LOG.debug("{} not locked: {}", file, e.getMessage());
+                LOG.warn("{} could not be locked, so this seed is not protected against a"
+                        + " concurrent start's sweep: {}", file, e.getMessage());
             }
             return new StagingLock(aStaging, file, channel);
         }
 
 
+        /** The key of {@code aLock} in {@link #HELD}. */
+        private static Path key(Path aLock)
+        {
+            return aLock.toAbsolutePath().normalize();
+        }
+
+
         /**
-         * Whether a seed holds {@code aLock}: its lock cannot be taken. An absent file is not held;
-         * a file that cannot be probed counts as held (left, never swept). ⚠ Probing closes a
-         * channel on the file, which on POSIX releases this JVM's own lock on it: harmless across
-         * processes, which is what the probe is for.
+         * Whether a seed holds {@code aLock}: this JVM's own ({@link #HELD}, never probed), or its
+         * lock cannot be taken. An absent file is not held; a file that cannot be probed counts as
+         * held (left, never swept).
          */
         static boolean isHeld(Path aLock)
         {
+            if (HELD.contains(key(aLock)))
+            {
+                return true;
+            }
             try (java.nio.channels.FileChannel probe = java.nio.channels.FileChannel.open(aLock,
                     java.nio.file.StandardOpenOption.WRITE);
                     java.nio.channels.FileLock taken = probe.tryLock())
@@ -714,7 +787,10 @@ public class CacheSeedInitializer implements ApplicationRunner
         }
 
 
-        /** Releases the lock (closing the channel), then removes the file. */
+        /**
+         * Releases the lock (closing the channel), then removes the file, then forgets it as held
+         * (last: a sweep in this JVM never probes it while it exists).
+         */
         @Override
         public void close()
         {
@@ -727,6 +803,7 @@ public class CacheSeedInitializer implements ApplicationRunner
                 LOG.warn("{} could not be closed: {}", file, e.getMessage());
             }
             deleteQuietly(file);
+            HELD.remove(key(file));
         }
     }
 

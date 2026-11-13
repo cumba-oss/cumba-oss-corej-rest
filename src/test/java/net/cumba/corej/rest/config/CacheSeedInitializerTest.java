@@ -456,34 +456,22 @@ class CacheSeedInitializerTest
      * skip" would strand the deployment on it forever. The old store is produced by the relabel
      * trick {@code MetadataStoreCorruptionTest} uses (formatVersion rewritten to 1, which no reader
      * has known since 2026-09-08), so the case is red on any build that skips an existing file and
-     * stays meaningful across future bumps.
+     * stays meaningful across future bumps. The source is CT-only: an older store holds nothing
+     * this build can serve, so the product-loss refusal never keeps it (RV-SEEDFOLD-confirm MED-A,
+     * coordinator ruling, review option (a); only a NEWER build's store is protected).
      */
     @Test
     void anOldFormatStoreIsReseededEvenWithoutRefresh(@TempDir Path root) throws IOException
     {
-        Path pkl = productPickleDir(root);
+        Path pkl = pickleDir(root);
         Path target = root.resolve("metadata-cache.zip");
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
         relabelFormatVersion(target, 1);
         assertThrows(net.cumba.cdisc.metadata.store.StoreFormatException.class,
                 () -> MetadataStore.open(target), "the relabelled store must be refused");
-        byte[] old = Files.readAllBytes(target);
-
-        // RV-SEEDFIX L1: its products cannot be listed, so a source without products keeps it
-        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
-                ch.qos.logback.classic.Level.TRACE))
-        {
-            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
-
-            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).stream()
-                    .anyMatch(m -> m.contains(target + " is a format 1 store, whose products this"
-                            + " build cannot list, and the seed holds no product")),
-                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
-        }
-        assertArrayEquals(old, Files.readAllBytes(target), "kept: the seed holds no product");
-        assertNoStagingBeside(target);
 
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
+        assertNoStagingBeside(target);
 
         try (MetadataStore opened = MetadataStore.open(target))
         {
@@ -899,10 +887,13 @@ class CacheSeedInitializerTest
 
 
     /**
-     * RV-SEEDFIX M1: the staging files a killed start left (a day old, their lock free) are swept
-     * by the next seed; another store's are not, also where that store's name only extends this
-     * one's ({@code metadata-cache.zip1}, with and without the separator); nor is a young file
-     * whose lock is free (the age floor).
+     * RV-SEEDFIX M1, RV-SEEDFOLD-confirm L-a/L-d: the staging files a killed start left are swept
+     * by the next seed when their lock is free and the LOCK file is an hour old, however young the
+     * staging file (L-d: a restart loop must not pile up store-sized copies for a day); a set
+     * without a lock file when it is a day old. Not a set whose lock file is young, however old its
+     * staging file (L-a: on Windows the baseline copy keeps the store's mtime), nor a lock-less set
+     * younger than a day. Another store's are not swept either, also where that store's name only
+     * extends this one's ({@code metadata-cache.zip1}, with and without the separator).
      */
     @Test
     void aStaleStagingFileIsSweptByTheNextSeed(@TempDir Path root) throws IOException
@@ -912,10 +903,20 @@ class CacheSeedInitializerTest
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"), "killed"));
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
         aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        // L-d: the lock file an hour old and free, the staging file young: a dead start's
+        Files.writeString(dir.resolve("metadata-cache.zip.5.staging"), "young, its start dead");
+        agedBy(Files.writeString(dir.resolve("metadata-cache.zip.5.staging.lock"), ""), 2);
+        // no lock file, a day old: a leftover of its own
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.6.staging"), "lock-less"));
         List<Path> kept = List.of(
                 aged(Files.writeString(dir.resolve("metadata-cache.zip1.8123.staging"), "zip1's")),
                 aged(Files.writeString(dir.resolve("metadata-cache.zip18123.staging"), "zip1's")),
-                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"));
+                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"),
+                agedBy(Files.writeString(dir.resolve("metadata-cache.zip.7.staging"), "lock-less"),
+                        2),
+                // L-a: a staging file as old as the store it copies, its lock file fresh
+                aged(Files.writeString(dir.resolve("metadata-cache.zip.4711.staging"), "a copy")),
+                Files.writeString(dir.resolve("metadata-cache.zip.4711.staging.lock"), ""));
 
         initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
 
@@ -963,11 +964,45 @@ class CacheSeedInitializerTest
     }
 
 
-    /** Backdates {@code aFile} two days: older than the sweep's age floor. */
+    /**
+     * RV-SEEDFOLD-confirm L-c: a live seed's staging files survive another start's sweep when its
+     * lock is held by ANOTHER PROCESS (a replica sharing the volume) — the case the lock exists
+     * for, which a lock held by this JVM never reaches (the probe's {@code tryLock} answers
+     * {@code null} instead of throwing).
+     */
+    @Test
+    void aStagingSetLockedByAnotherProcessSurvivesTheSweep(@TempDir Path root) throws Exception
+    {
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(target.getParent());
+        Path staging = aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"),
+                "another process's baseline"));
+        Path lockFile = aged(
+                Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        try (ChildJvmLock held = ChildJvmLock.hold(lockFile))
+        {
+            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+            assertTrue(Files.isRegularFile(target));
+            assertTrue(held.isAlive(), "the child held the lock through the sweep");
+            assertEquals("another process's baseline", Files.readString(staging));
+            assertTrue(Files.exists(lockFile));
+        }
+    }
+
+
+    /** Backdates {@code aFile} two days: older than the sweep's age floors. */
     private static Path aged(Path aFile) throws IOException
     {
+        return agedBy(aFile, 48);
+    }
+
+
+    /** Backdates {@code aFile} by {@code aHours} hours. */
+    private static Path agedBy(Path aFile, int aHours) throws IOException
+    {
         Files.setLastModifiedTime(aFile, java.nio.file.attribute.FileTime
-                .from(java.time.Instant.now().minus(java.time.Duration.ofDays(2))));
+                .from(java.time.Instant.now().minus(java.time.Duration.ofHours(aHours))));
         return aFile;
     }
 
