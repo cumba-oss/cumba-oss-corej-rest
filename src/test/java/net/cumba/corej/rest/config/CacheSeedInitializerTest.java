@@ -95,6 +95,28 @@ class CacheSeedInitializerTest
     }
 
 
+    /** A pickle folder offering a CT package and one product, {@code standards/sdtmig/3-4}. */
+    private static Path productPickleDir(Path aRoot) throws IOException
+    {
+        Path dir = Files.createDirectories(aRoot.resolve("pkl-products"));
+        Map<String, Object> ct = new LinkedHashMap<>();
+        ct.put("package", "sdtmct-2024-09-27");
+        ct.put("codelists", List.of());
+        Files.write(dir.resolve("sdtmct-2024-09-27.pkl"), new Pickler().dumps(ct));
+        Map<String, Object> self = new LinkedHashMap<>();
+        self.put("href", "/mdr/sdtmig/3-4");
+        Map<String, Object> links = new LinkedHashMap<>();
+        links.put("self", self);
+        Map<String, Object> ig = new LinkedHashMap<>();
+        ig.put("_links", links);
+        ig.put("name", "SDTMIG");
+        Map<String, Object> standards = new LinkedHashMap<>();
+        standards.put("standards/sdtmig/3-4", ig);
+        Files.write(dir.resolve("standards_details.pkl"), new Pickler().dumps(standards));
+        return dir;
+    }
+
+
     private static CacheSeedInitializer initializer(Path aFromDir, Path aTargetStore,
             boolean aRefresh)
     {
@@ -439,12 +461,27 @@ class CacheSeedInitializerTest
     @Test
     void anOldFormatStoreIsReseededEvenWithoutRefresh(@TempDir Path root) throws IOException
     {
-        Path pkl = pickleDir(root);
+        Path pkl = productPickleDir(root);
         Path target = root.resolve("metadata-cache.zip");
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
         relabelFormatVersion(target, 1);
         assertThrows(net.cumba.cdisc.metadata.store.StoreFormatException.class,
                 () -> MetadataStore.open(target), "the relabelled store must be refused");
+        byte[] old = Files.readAllBytes(target);
+
+        // RV-SEEDFIX L1: its products cannot be listed, so a source without products keeps it
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.ERROR).stream()
+                    .anyMatch(m -> m.contains(target + " is a format 1 store, whose products this"
+                            + " build cannot list, and the seed holds no product")),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.ERROR).toString());
+        }
+        assertArrayEquals(old, Files.readAllBytes(target), "kept: the seed holds no product");
+        assertNoStagingBeside(target);
 
         initializer(pkl, target, false).run(new DefaultApplicationArguments());
 
@@ -504,11 +541,19 @@ class CacheSeedInitializerTest
         assertTrue(String.valueOf(meta.getReason()).contains("Upgrade this service"),
                 meta.getReason());
 
+        // RV-SEEDFIX L1: the deliberate downgrade needs a seed that holds products - a CT-only
+        // one would replace whatever products the newer store holds with none
         initializer(pkl, target, true).run(new DefaultApplicationArguments());
+        assertTrue(java.util.Arrays.equals(before, Files.readAllBytes(target)),
+                "refresh=true with a source without products keeps the newer store");
+        assertNoStagingBeside(target);
+
+        initializer(productPickleDir(root), target, true).run(new DefaultApplicationArguments());
         try (MetadataStore opened = MetadataStore.open(target))
         {
             assertEquals(List.of("sdtmct-2024-09-27"), opened.publishedCtPackages(),
                     "refresh=true replaces it deliberately");
+            assertTrue(opened.product("standards/sdtmig/3-4").isPresent());
         }
     }
 
@@ -803,6 +848,140 @@ class CacheSeedInitializerTest
         assertEquals(target.toAbsolutePath().toString(),
                 System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
                 "the kept store is still published");
+    }
+
+
+    /**
+     * RV-SEEDFIX M2 (coordinator ruling, precedent: the rule editor refuses an incomplete seed
+     * while a store is open): the automatic stale-errata re-seed from a source that offers SOME of
+     * the store's products (here one of three; in a deployment a partial pickle folder or a CDISC
+     * Library fetch that failed) used to publish a store without the rest. It keeps the store
+     * instead (the R-N19 contract: still published, a warning naming the register it stays on), and
+     * an ERROR names the dropped products and the remedy.
+     */
+    @Test
+    void aStaleErrataReseedThatWouldDropSomeProductsKeepsTheStore(@TempDir Path root)
+        throws IOException
+    {
+        org.junit.jupiter.api.Assumptions.assumeTrue(System.getenv("CDISC_METADATA_STORE") == null,
+                "CDISC_METADATA_STORE is set — the publication branch is untestable");
+        System.clearProperty(StoreMetadataProviderFactory.STORE_PROPERTY);
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Files.createDirectories(target.getParent());
+        MetadataStoreFixtures.populatedWriter()
+                .addProvenance(new StoreProvenance("errata-register", OLD_ERRATA, ""))
+                .write(target);
+        byte[] before = Files.readAllBytes(target);
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(productPickleDir(root), target, false)
+                    .run(new DefaultApplicationArguments());
+
+            List<String> errors = log.messagesAt(ch.qos.logback.classic.Level.ERROR);
+            assertTrue(errors.stream()
+                    .anyMatch(m -> m
+                            .contains(target + " holds 3 products and the seed would drop 2"
+                                    + " of them, [models/sdtm/2-0, standards/adam/adamig-1-3]")
+                            && m.contains("corej.cache-seed.from-dir")),
+                    errors::toString);
+            assertTrue(
+                    log.messagesAt(ch.qos.logback.classic.Level.WARN).stream()
+                            .anyMatch(m -> m.contains("keeps errata register " + OLD_ERRATA)),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
+        }
+        assertArrayEquals(before, Files.readAllBytes(target), "the existing store is kept as is");
+        assertOnlyTheStoreIfAny(target);
+        assertEquals(target.toAbsolutePath().toString(),
+                System.getProperty(StoreMetadataProviderFactory.STORE_PROPERTY),
+                "the kept store is still published");
+    }
+
+
+    /**
+     * RV-SEEDFIX M1: the staging files a killed start left (a day old, their lock free) are swept
+     * by the next seed; another store's are not, also where that store's name only extends this
+     * one's ({@code metadata-cache.zip1}, with and without the separator); nor is a young file
+     * whose lock is free (the age floor).
+     */
+    @Test
+    void aStaleStagingFileIsSweptByTheNextSeed(@TempDir Path root) throws IOException
+    {
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(target.getParent());
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"), "killed"));
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
+        aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging.lock"), ""));
+        List<Path> kept = List.of(
+                aged(Files.writeString(dir.resolve("metadata-cache.zip1.8123.staging"), "zip1's")),
+                aged(Files.writeString(dir.resolve("metadata-cache.zip18123.staging"), "zip1's")),
+                Files.writeString(dir.resolve("metadata-cache.zip.9.staging"), "young"));
+
+        initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+        assertTrue(Files.isRegularFile(target));
+        List<Path> expected = new java.util.ArrayList<>(kept);
+        expected.add(target);
+        try (var listing = Files.list(dir))
+        {
+            assertEquals(expected.stream().sorted().toList(), listing.sorted().toList(),
+                    "the stale staging files are gone, another store's and a young one are not");
+        }
+    }
+
+
+    /**
+     * RV-SEEDFIX M1: a live seed's staging files — its lock held (here by this JVM, as a replica
+     * sharing the volume holds it) — survive another start's sweep, however old: the victim would
+     * otherwise seed without its baseline and publish a store that drops products.
+     */
+    @Test
+    void aLiveSeedsStagingFilesSurviveAConcurrentSweep(@TempDir Path root) throws IOException
+    {
+        Path target = root.resolve("store").resolve("metadata-cache.zip");
+        Path dir = Files.createDirectories(target.getParent());
+        Path staging = aged(Files.writeString(dir.resolve("metadata-cache.zip.8123.staging"),
+                "a live seed's baseline"));
+        Path seeding = aged(
+                Files.writeString(dir.resolve("metadata-cache.zip.8123.staging77.seeding"), "x"));
+        Path lockFile = dir.resolve("metadata-cache.zip.8123.staging.lock");
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(lockFile,
+                java.nio.file.StandardOpenOption.CREATE_NEW,
+                java.nio.file.StandardOpenOption.WRITE);
+                java.nio.channels.FileLock held = channel.lock())
+        {
+            assertTrue(held.isValid());
+            aged(lockFile);
+
+            initializer(pickleDir(root), target, false).run(new DefaultApplicationArguments());
+
+            assertTrue(Files.isRegularFile(target));
+            assertEquals("a live seed's baseline", Files.readString(staging));
+            assertTrue(Files.exists(seeding));
+            assertTrue(Files.exists(lockFile));
+        }
+    }
+
+
+    /** Backdates {@code aFile} two days: older than the sweep's age floor. */
+    private static Path aged(Path aFile) throws IOException
+    {
+        Files.setLastModifiedTime(aFile, java.nio.file.attribute.FileTime
+                .from(java.time.Instant.now().minus(java.time.Duration.ofDays(2))));
+        return aFile;
+    }
+
+
+    /** No staging file (nor its lock or seeding temporary) is left beside the store. */
+    private static void assertNoStagingBeside(Path aTarget) throws IOException
+    {
+        try (var listing = Files.list(aTarget.getParent()))
+        {
+            assertEquals(
+                    List.of(), listing.map(p -> p.getFileName().toString())
+                            .filter(n -> n.contains(".staging")).toList(),
+                    "no staging file may be left");
+        }
     }
 
 

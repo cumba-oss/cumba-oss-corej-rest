@@ -6,12 +6,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import net.cumba.cdisc.metadata.store.CodetableState;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.StoreFormatException;
@@ -82,11 +85,17 @@ import org.springframework.stereotype.Component;
  * <p>
  * ⭐ A seed never writes the target directly (RV-CLI-SEED M1): it seeds a staging copy beside it and
  * publishes it by one atomic move only when it yielded metadata (a product or a CT package; the
- * seed supplements alone are nothing) and does not drop every product the existing store held.
- * Otherwise the target is left as it was (absent, or the existing store, still published) and the
- * log says why: a WARN for a seed that yielded nothing, an ERROR naming the remedy for one that
- * would drop the products — the stale-errata re-seed above included, which then keeps the store on
- * its old register. A partial seed (some fetches failed, warnings logged) is published, as before.
+ * seed supplements alone are nothing) and drops no product the existing store held — every one is
+ * seeded or carried (RV-SEEDFIX M2: a partial source, or a CDISC Library fetch that failed, over a
+ * store corrected under another register) — and, over a store of another format whose products this
+ * build cannot list, holds products (RV-SEEDFIX L1, also under {@code refresh=true}). Otherwise the
+ * target is left as it was (absent, or the existing store, still published) and the log says why: a
+ * WARN for a seed that yielded nothing, an ERROR naming the dropped products and the remedy for one
+ * that would drop products — the stale-errata re-seed above included, which then keeps the store on
+ * its old register. Onto a fresh deployment (no store yet: nothing to lose) a partial seed is
+ * published, its warnings logged. Concurrent starts on one store (replicas sharing a volume) never
+ * sweep each other's staging files: each holds a lock beside its own for the whole seed, and only a
+ * day-old one whose lock is free is swept (RV-SEEDFIX M1).
  * </p>
  *
  * <p>
@@ -148,14 +157,32 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     private static final Logger LOG = LoggerFactory.getLogger(CacheSeedInitializer.class);
 
-    /** The suffix of the staging file beside the target. */
+    /**
+     * The suffix of the staging file beside the target, {@code <store>.<digits>.staging}: the
+     * separator after the store's name keeps one store's sweep off another's whose name only
+     * extends it ({@code cache5} and {@code cache51}; RV-SEEDFIX M1).
+     */
     private static final String STAGING_SUFFIX = ".staging";
 
     /**
-     * What follows the target's name in a staging file ({@code createTempFile}'s random number and
-     * {@link #STAGING_SUFFIX}), and in the seeder's own temporary file beside it.
+     * The suffix of the lock file a live seed holds beside its staging file for the whole seed
+     * ({@code <staging>.lock}; RV-SEEDFIX M1): the sweep leaves every staging file whose lock is
+     * held.
      */
-    private static final Pattern STAGING_TAIL = Pattern.compile("\\d+\\.staging(\\d+\\.seeding)?");
+    private static final String STAGING_LOCK_SUFFIX = ".lock";
+
+    /**
+     * What follows the target's name in the staging files: the staging file, the seeder's own
+     * temporary file beside it ({@code <staging><digits>.seeding}) and its lock; group 1 is the
+     * staging file's number.
+     */
+    private static final String STAGING_TAIL = "\\.(\\d+)\\.staging(?:\\d+\\.seeding|\\.lock)?";
+
+    /**
+     * How old a staging file must be before a later start may sweep it, its lock aside (RV-SEEDFIX
+     * M1, belt and braces): no seed runs this long.
+     */
+    private static final java.time.Duration STAGING_STALE_AFTER = java.time.Duration.ofHours(24);
 
     private final CorejProperties.CacheSeed config;
 
@@ -308,16 +335,18 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /**
      * Seeds a <b>staging</b> copy of the target beside it and publishes it by one atomic move only
-     * when the seed yielded metadata and keeps the existing store's products (RV-CLI-SEED M1; the
-     * rule editor's {@code StoreSeeding.run} is the precedent). Seeding the target directly wrote a
+     * when the seed yielded metadata and drops none of the existing store's products (RV-CLI-SEED
+     * M1, RV-SEEDFIX M2; the rule editor's {@code StoreSeeding.run} is the precedent, which refuses
+     * an incomplete seed while a store is open). Seeding the target directly wrote a
      * supplement-only store from an empty source (which then blocked every later start's seed,
      * "already exists"), let {@code refresh=true} replace a filled store with an empty one, and let
-     * the stale-errata re-seed drop every product of a store whose products cannot be carried
-     * (another register) when the source offers none. The report's lines are logged naming the
-     * target, never the staging file.
+     * the stale-errata re-seed drop the products of a store whose products cannot be carried
+     * (another register) that the source does not offer. The staging file is locked for the whole
+     * seed (RV-SEEDFIX M1). The report's lines are logged naming the target, never the staging
+     * file.
      *
      * @return the report when the seed was published, {@code null} when it was not (logged: a seed
-     *         that yielded nothing, or one that would drop every product)
+     *         that yielded nothing, or one that would drop products — {@link #productLoss})
      */
     private static @Nullable StoreSeedReport seedStaged(StoreSeeding aSeeding,
             StoreSeedOptions aOptions)
@@ -331,101 +360,192 @@ public class CacheSeedInitializer implements ApplicationRunner
         }
         Files.createDirectories(dir);
         sweepStaleStaging(target);
-        Path staging = Files.createTempFile(dir, target.getFileName().toString(), STAGING_SUFFIX);
-        try
+        try (StagingLock lock = StagingLock.create(target))
         {
-            int baselineProducts = 0;
-            if (Files.isRegularFile(target))
-            {
-                Files.copy(target, staging, StandardCopyOption.REPLACE_EXISTING);
-                baselineProducts = heldProducts(target);
-            }
-            else
-            {
-                // the seeder must see an ABSENT baseline, not an empty file it would warn about
-                Files.delete(staging);
-            }
-            StoreSeedReport report;
+            Path staging = lock.staging();
             try
             {
-                report = aSeeding.seed(
-                        new StoreSeedOptions(staging, aOptions.refresh(), aOptions.fetchedAt(),
-                                aOptions.provenanceOverride(), aOptions.codetablesDir()));
+                return seedLocked(aSeeding, aOptions, staging, target);
             }
-            catch (IOException | RuntimeException e)
+            finally
             {
-                String message = e.getMessage();
-                String named = message == null ? null : naming(message, staging, target);
-                if (named == null || named.equals(message))
-                {
-                    throw e;
-                }
-                throw new IOException(named, e);
+                deleteQuietly(staging);
             }
-            int products = report.productsSeeded() + report.productsCarried();
-            boolean nothing = products + report.ctPackagesFetched()
-                    + report.ctPackagesCarried() == 0;
-            boolean dropsProducts = !nothing && products == 0 && baselineProducts > 0;
-            String verb = nothing || dropsProducts ? "not written" : "seeded";
-            LOG.info("Metadata store {}: {}", verb, naming(report.summary(), staging, target));
-            report.ctPackagesMissed().forEach(m -> LOG.warn("  store seed, missing: {}", m));
-            report.warnings()
-                    .forEach(w -> LOG.warn("  store seed: {}", naming(w, staging, target)));
-            // The summary only counts stale errata; their ids and reasons are the details.
-            report.details()
-                    .forEach(d -> LOG.info("  store seed, detail: {}", naming(d, staging, target)));
-            // G-350 V1 at seed time: what the codetables part now holds, or why it is not seeded.
-            report.codetableLines()
-                    .forEach(l -> LOG.info("  store seed, {}", naming(l, staging, target)));
-            if (nothing)
-            {
-                LOG.warn("Metadata store seeding yielded no metadata, so {} is unchanged: check"
-                        + " corej.cache-seed.from-dir (or the pickle archive: repo-uri, ref,"
-                        + " repo-path; or from-api)", target);
-                return null;
-            }
-            if (dropsProducts)
-            {
-                LOG.error("Metadata store at {} holds {} products and the seed holds none:"
-                        + " publishing it would drop every one of them, so the store is unchanged."
-                        + " The seed source offers no product, and the store's own cannot be"
-                        + " carried (they were corrected under another errata register, or"
-                        + " corej.cache-seed.refresh=true ignores them). Configure a source that"
-                        + " offers the products (corej.cache-seed.from-dir with the standards"
-                        + " pickles, the pickle archive, or corej.cache-seed.from-api), or delete"
-                        + " the store to drop them deliberately; then restart.", target,
-                        baselineProducts);
-                return null;
-            }
-            moveAtomically(staging, target);
-            return report;
         }
-        finally
+    }
+
+
+    /** {@link #seedStaged} under the staging file's lock. */
+    private static @Nullable StoreSeedReport seedLocked(StoreSeeding aSeeding,
+            StoreSeedOptions aOptions, Path aStaging, Path aTarget)
+        throws IOException
+    {
+        HeldProducts baseline = HeldProducts.NONE;
+        if (Files.isRegularFile(aTarget))
         {
-            deleteQuietly(staging);
+            Files.copy(aTarget, aStaging, StandardCopyOption.REPLACE_EXISTING);
+            baseline = heldProducts(aTarget);
+        }
+        else
+        {
+            // the seeder must see an ABSENT baseline, not an empty file it would warn about
+            Files.delete(aStaging);
+        }
+        StoreSeedReport report;
+        try
+        {
+            report = aSeeding.seed(new StoreSeedOptions(aStaging, aOptions.refresh(),
+                    aOptions.fetchedAt(), aOptions.provenanceOverride(), aOptions.codetablesDir()));
+        }
+        catch (IOException | RuntimeException e)
+        {
+            String message = e.getMessage();
+            String named = message == null ? null : naming(message, aStaging, aTarget);
+            if (named == null || named.equals(message))
+            {
+                throw e;
+            }
+            throw new IOException(named, e);
+        }
+        int products = report.productsSeeded() + report.productsCarried();
+        boolean nothing = products + report.ctPackagesFetched() + report.ctPackagesCarried() == 0;
+        @Nullable
+        String loss = nothing ? null : productLoss(report, baseline, aStaging, aTarget);
+        String verb = nothing || loss != null ? "not written" : "seeded";
+        LOG.info("Metadata store {}: {}", verb, naming(report.summary(), aStaging, aTarget));
+        report.ctPackagesMissed().forEach(m -> LOG.warn("  store seed, missing: {}", m));
+        report.warnings().forEach(w -> LOG.warn("  store seed: {}", naming(w, aStaging, aTarget)));
+        // The summary only counts stale errata; their ids and reasons are the details.
+        report.details()
+                .forEach(d -> LOG.info("  store seed, detail: {}", naming(d, aStaging, aTarget)));
+        // G-350 V1 at seed time: what the codetables part now holds, or why it is not seeded.
+        report.codetableLines()
+                .forEach(l -> LOG.info("  store seed, {}", naming(l, aStaging, aTarget)));
+        if (nothing)
+        {
+            LOG.warn("Metadata store seeding yielded no metadata, so {} is unchanged: check"
+                    + " corej.cache-seed.from-dir (or the pickle archive: repo-uri, ref,"
+                    + " repo-path; or from-api)", aTarget);
+            return null;
+        }
+        if (loss != null)
+        {
+            LOG.error("{}", loss);
+            return null;
+        }
+        moveAtomically(aStaging, aTarget);
+        return report;
+    }
+
+    /**
+     * The products an existing store holds, as the seed report counts them: the seed supplements
+     * aside (they complete a store, they are not one).
+     *
+     * @param keys
+     *            the held product keys, sorted; empty for a store of another format
+     * @param otherFormat
+     *            the store's format version when it is not this build's ({@code 0}: this build's,
+     *            or no store): its products cannot be listed, so it counts as holding some
+     *            (RV-SEEDFIX L1)
+     */
+    record HeldProducts(Set<String> keys, int otherFormat)
+    {
+
+        /** No store, or one that does not open (unreadable): nothing this build could serve. */
+        static final HeldProducts NONE = new HeldProducts(Set.of(), 0);
+
+        HeldProducts
+        {
+            keys = Set.copyOf(new TreeSet<>(keys));
+        }
+    }
+
+    /**
+     * The products the existing store holds ({@link HeldProducts}). A store of another format
+     * (newer or older) holds products this build cannot list; a store that does not open otherwise
+     * (unreadable, not a store) counts as holding none: this build cannot serve them.
+     */
+    private static HeldProducts heldProducts(Path aStore)
+    {
+        try
+        {
+            return new HeldProducts(productKeys(aStore), 0);
+        }
+        catch (StoreFormatException e)
+        {
+            return new HeldProducts(Set.of(), e.foundVersion());
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.debug("Metadata store at {} did not open to count its products", aStore, e);
+            return HeldProducts.NONE;
         }
     }
 
 
     /**
-     * The products the existing store holds, counted by the store's own catalogue as the seed
-     * report counts them: the seed supplements aside (they complete a store, they are not one). A
-     * store that does not open (unreadable, another format) counts as holding none: this build
-     * cannot serve them.
+     * The product keys a store holds, by the store's own catalogue: the seed supplements aside. ⚠ A
+     * full load of the store: the store module has no manifest-only read (RV-SEEDFIX L3).
      */
-    private static int heldProducts(Path aStore)
+    private static Set<String> productKeys(Path aStore) throws IOException
     {
         Set<String> supplements = StoreSupplements.shippedKeys();
         try (MetadataStore opened = MetadataStore.open(aStore))
         {
-            return (int) new StoreCatalogue(opened).heldProducts().stream()
-                    .filter(key -> !supplements.contains(key)).count();
+            return new StoreCatalogue(opened).heldProducts().stream()
+                    .filter(key -> !supplements.contains(key))
+                    .collect(Collectors.toCollection(TreeSet::new));
         }
-        catch (IOException | RuntimeException e)
+    }
+
+
+    /**
+     * Why a seed must not replace the existing store, or {@code null} when it may: it would drop a
+     * product the store holds, one that is neither seeded nor carried (RV-CLI-SEED M1: every one;
+     * RV-SEEDFIX M2: any one), or it holds no product while the store is of another format whose
+     * products this build cannot list (RV-SEEDFIX L1, also under {@code refresh=true}'s deliberate
+     * replacement). No existing store: nothing to lose.
+     *
+     * @throws IOException
+     *             the staged store did not open
+     */
+    static @Nullable String productLoss(StoreSeedReport aReport, HeldProducts aBaseline,
+            Path aStaged, Path aTarget)
+        throws IOException
+    {
+        int staged = aReport.productsSeeded() + aReport.productsCarried();
+        String remedy = " Configure a source that offers them (corej.cache-seed.from-dir with the"
+                + " standards pickles, the pickle archive, or corej.cache-seed.from-api once every"
+                + " fetch succeeds), or delete the store to drop them deliberately; then restart.";
+        if (aBaseline.otherFormat() != 0)
         {
-            LOG.debug("Metadata store at {} did not open to count its products", aStore, e);
-            return 0;
+            return staged > 0 ? null
+                    : "Metadata store at " + aTarget + " is a format " + aBaseline.otherFormat()
+                            + " store, whose products this build cannot list, and the seed holds"
+                            + " no product: publishing it would replace them with none, so the"
+                            + " store is unchanged." + remedy;
         }
+        if (aBaseline.keys().isEmpty())
+        {
+            return null;
+        }
+        if (staged == 0)
+        {
+            return "Metadata store at " + aTarget + " holds " + aBaseline.keys().size()
+                    + " products and the seed holds none: publishing it would drop every one of"
+                    + " them, so the store is unchanged. The seed source offers no product, and"
+                    + " the store's own cannot be carried (they were corrected under another"
+                    + " errata register, or corej.cache-seed.refresh=true ignores them)." + remedy;
+        }
+        Set<String> dropped = new TreeSet<>(aBaseline.keys());
+        dropped.removeAll(productKeys(aStaged));
+        return dropped.isEmpty() ? null
+                : "Metadata store at " + aTarget + " holds " + aBaseline.keys().size()
+                        + " products and the seed would drop " + dropped.size() + " of them, "
+                        + dropped + ": the source does not offer them and the store's own cannot"
+                        + " be carried (they were corrected under another errata register,"
+                        + " corej.cache-seed.refresh=true ignores them, or their fetch failed), so"
+                        + " the store is unchanged." + remedy;
     }
 
 
@@ -442,26 +562,173 @@ public class CacheSeedInitializer implements ApplicationRunner
 
     /**
      * Removes the staging files an earlier start left beside {@code aTarget} (killed mid-seed, so
-     * its {@code finally} never ran); only this class's names for this target match.
+     * its {@code finally} never ran). Only this class's names for this target match
+     * ({@code <store>.<digits>.staging}, its {@code .seeding} temporary and its lock), and a match
+     * is removed only when it is a day old and its lock is free (RV-SEEDFIX M1): a live seed holds
+     * its lock, and a concurrent one (a second replica on a shared volume, a CLI seed of the same
+     * store) must never lose its baseline.
      */
     private static void sweepStaleStaging(Path aTarget)
     {
-        String name = aTarget.getFileName().toString();
-        try (var siblings = Files.list(aTarget.getParent()))
+        Path dir = aTarget.getParent();
+        if (dir == null)
         {
-            siblings.filter(p ->
-            {
-                String sibling = p.getFileName().toString();
-                return sibling.startsWith(name)
-                        && STAGING_TAIL.matcher(sibling.substring(name.length())).matches();
-            }).forEach(CacheSeedInitializer::deleteQuietly);
+            return;
+        }
+        String name = aTarget.getFileName().toString();
+        Pattern ours = Pattern.compile(Pattern.quote(name) + STAGING_TAIL);
+        java.nio.file.attribute.FileTime staleBefore = java.nio.file.attribute.FileTime
+                .from(Instant.now().minus(STAGING_STALE_AFTER));
+        List<Path> siblings;
+        try (var listing = Files.list(dir))
+        {
+            siblings = listing.toList();
         }
         catch (IOException | RuntimeException e)
         {
             LOG.debug("Stale staging files beside {} not swept", aTarget, e);
+            return;
+        }
+        for (Path sibling : siblings)
+        {
+            Matcher match = ours.matcher(sibling.getFileName().toString());
+            if (match.matches() && olderThan(sibling, staleBefore) && !StagingLock.isHeld(dir
+                    .resolve(name + "." + match.group(1) + STAGING_SUFFIX + STAGING_LOCK_SUFFIX)))
+            {
+                deleteQuietly(sibling);
+            }
         }
     }
 
+
+    /** Whether {@code aFile} was last modified before {@code aTime}; unknown: not. */
+    private static boolean olderThan(Path aFile, java.nio.file.attribute.FileTime aTime)
+    {
+        try
+        {
+            return Files.getLastModifiedTime(aFile).compareTo(aTime) < 0;
+        }
+        catch (IOException | RuntimeException _)
+        {
+            return false;
+        }
+    }
+
+    /**
+     * The lock a live seed holds on {@code <staging>.lock} for the whole seed (RV-SEEDFIX M1), so a
+     * concurrent start's sweep leaves its staging files alone. A file of its own, not the staging
+     * file: the baseline copy and the seeder's atomic write REPLACE the staging file (a lock does
+     * not follow the name), and on Windows a locked file can be neither read through another handle
+     * (the seeder's) nor moved (the publication). Where the file system has no locks the seed goes
+     * on unlocked, and the sweep's age floor still keeps a live seed's files.
+     */
+    private static final class StagingLock implements AutoCloseable
+    {
+
+        private final Path staging;
+
+        private final Path file;
+
+        private final java.nio.channels.FileChannel channel;
+
+        private StagingLock(Path aStaging, Path aFile, java.nio.channels.FileChannel aChannel)
+        {
+            staging = aStaging;
+            file = aFile;
+            channel = aChannel;
+        }
+
+
+        /** The staging file this lock guards. */
+        Path staging()
+        {
+            return staging;
+        }
+
+
+        /**
+         * Creates the staging file beside {@code aTarget} ({@code <store>.<digits>.staging}), then
+         * creates and locks its {@code <staging>.lock}.
+         */
+        static StagingLock create(Path aTarget) throws IOException
+        {
+            Path staging = Files.createTempFile(aTarget.toAbsolutePath().getParent(),
+                    aTarget.getFileName() + ".", STAGING_SUFFIX);
+            try
+            {
+                return hold(staging);
+            }
+            catch (IOException | RuntimeException e)
+            {
+                deleteQuietly(staging);
+                throw e;
+            }
+        }
+
+
+        /** Creates and locks {@code <aStaging>.lock}. */
+        private static StagingLock hold(Path aStaging) throws IOException
+        {
+            Path file = aStaging.resolveSibling(aStaging.getFileName() + STAGING_LOCK_SUFFIX);
+            java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
+                    java.nio.file.StandardOpenOption.CREATE_NEW,
+                    java.nio.file.StandardOpenOption.WRITE);
+            try
+            {
+                if (channel.tryLock() == null)
+                {
+                    LOG.debug("{} is locked elsewhere", file);
+                }
+            }
+            catch (IOException | RuntimeException e)
+            {
+                LOG.debug("{} not locked: {}", file, e.getMessage());
+            }
+            return new StagingLock(aStaging, file, channel);
+        }
+
+
+        /**
+         * Whether a seed holds {@code aLock}: its lock cannot be taken. An absent file is not held;
+         * a file that cannot be probed counts as held (left, never swept). ⚠ Probing closes a
+         * channel on the file, which on POSIX releases this JVM's own lock on it: harmless across
+         * processes, which is what the probe is for.
+         */
+        static boolean isHeld(Path aLock)
+        {
+            try (java.nio.channels.FileChannel probe = java.nio.channels.FileChannel.open(aLock,
+                    java.nio.file.StandardOpenOption.WRITE);
+                    java.nio.channels.FileLock taken = probe.tryLock())
+            {
+                return taken == null;
+            }
+            catch (java.nio.file.NoSuchFileException _)
+            {
+                return false;
+            }
+            catch (IOException | RuntimeException _)
+            {
+                // OverlappingFileLockException: this JVM holds it; anything else: cannot tell
+                return true;
+            }
+        }
+
+
+        /** Releases the lock (closing the channel), then removes the file. */
+        @Override
+        public void close()
+        {
+            try
+            {
+                channel.close();
+            }
+            catch (IOException e)
+            {
+                LOG.warn("{} could not be closed: {}", file, e.getMessage());
+            }
+            deleteQuietly(file);
+        }
+    }
 
     /** Deletes a file of this class's making; a failure is logged, never thrown. */
     private static void deleteQuietly(Path aFile)
