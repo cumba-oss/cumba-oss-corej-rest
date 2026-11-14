@@ -329,14 +329,24 @@ only to a server that reads it.
 origin — nginx proxies `/api`, or the SPA is bundled into the jar — and no CORS is involved. For a
 split deployment (the SPA at `https://corej.example.com` calling this service at
 `https://corej-api.example.com` directly, the SPA image's `API_BASE_URL`), list the SPA's origin in
-`corej.cors.allowed-origins` (`COREJ_CORS_ALLOWEDORIGINS`, comma-separated): exact origins, never a
-pattern or `*` (start-up refuses one). Cross-origin calls to `/api/**` are then allowed with GET,
-POST, PATCH and DELETE and the headers `Content-Type` and `Accept`, without credentials (the
-service has no cookie and no session); an error answer (a 404 problem, an upload over the size cap)
-carries the CORS headers too. An empty list — the default — registers no CORS handling at all. ⚠
-The SPA container's `/api` fallback needs the SPA's origin in the list as well: this service trusts
-no forwarded header, so a fallback request carrying the SPA's `Origin` is a cross-origin request to
-it, refused `403 Invalid CORS request` without the entry.
+`corej.cors.allowed-origins` (`COREJ_CORS_ALLOWEDORIGINS`, comma-separated): exact origins,
+`scheme://host[:port]` with `http` or `https`, never a pattern or `*` — start-up refuses such an
+entry, and one with a path, a query, a fragment or user information, which no browser `Origin`
+could ever equal. Cross-origin calls to `/api/**` are then allowed with GET, POST, PATCH and DELETE
+and the headers `Content-Type` and `Accept`, without credentials (the service has no cookie and no
+session); an error answer (a 404 problem, an upload over the size cap) carries the CORS headers
+too. An empty list — the default — registers no CORS handling at all.
+
+⚠ **Every browser origin that reaches this service through a proxy must be listed — the API's own
+public origin included if Swagger UI is used.** With a non-empty list the CORS check covers all of
+`/api/**`, and this service trusts no forwarded header (no `server.forward-headers-strategy`, on
+purpose: trusting `X-Forwarded-*` needs a trusted-proxy list). Behind a TLS proxy it therefore
+compares a request's `Origin` with the proxy's inner `scheme://host`, and every browser origin is
+foreign to it. A same-origin GET carries no `Origin` and passes, but a POST, PATCH or DELETE does
+carry one, and from an unlisted origin it is refused `403 Invalid CORS request`: the SPA container's
+`/api` fallback (it sends the SPA's origin), Swagger UI on the API's own public origin
+(`https://corej-api.example.com`), a second web container proxying `/api`. List each, e.g.
+`COREJ_CORS_ALLOWEDORIGINS=https://corej.example.com,https://corej-api.example.com`.
 
 
 ## The metadata store's codetables
@@ -478,8 +488,8 @@ serving `neutral`), looked up under
 among the brands packaged with the SPA. An unknown or invalid name **fails start-up** naming the
 available ones. An API-only jar serves no `/brand/`.
 
-For the cross-origin alternative — a separately hosted SPA — add a CORS `WebMvcConfigurer` bean
-instead of bundling.
+For the cross-origin alternative — a separately hosted SPA — list its origin in
+`corej.cors.allowed-origins` instead of bundling ("The web SPA at an origin of its own" above).
 
 ## Containers
 

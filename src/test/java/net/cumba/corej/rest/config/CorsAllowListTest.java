@@ -45,6 +45,9 @@ class CorsAllowListTest
 
     private static final String SPA = "https://spa.example.com";
 
+    /** This API's own public origin behind its TLS proxy (Swagger UI is served there). */
+    private static final String API_PUBLIC = "https://corej-api.example.com";
+
     private static HttpResponse<String> send(HttpRequest.Builder aRequest) throws Exception
     {
         try (HttpClient client = HttpClient.newHttpClient())
@@ -68,7 +71,12 @@ class CorsAllowListTest
     }
 
 
-    /** The start-up checks of the list: exact origins, never a pattern, {@code *} or a blank. */
+    /**
+     * The start-up checks of the list: exact origins, never a pattern, {@code *} or a blank — and
+     * (RV-O13-M-A L1) never an entry that cannot equal a browser's {@code Origin}: no URI, no
+     * http(s) scheme, no host, user information, a path, a query or a fragment. Such an entry used
+     * to start and then never match, refusing the SPA it was meant to admit.
+     */
     @Test
     void aPatternOrABlankOriginIsRefusedAndAnEmptyListRegistersNoFilter()
     {
@@ -80,6 +88,30 @@ class CorsAllowListTest
                     .isInstanceOf(IllegalStateException.class)
                     .hasMessageContaining("corej.cors.allowed-origins");
         }
+        Map<String, String> malformed = new java.util.LinkedHashMap<>();
+        malformed.put("spa.example.com", "no http:// or https:// scheme");
+        malformed.put("ftp://spa.example.com", "no http:// or https:// scheme");
+        malformed.put("https://spa example.com", "not a URI");
+        malformed.put("https://", "not a URI");
+        malformed.put("https:///app", "no host");
+        malformed.put("https://user@spa.example.com", "user information");
+        malformed.put("https://spa.example.com/app", "a path");
+        malformed.put("https://spa.example.com//", "a path");
+        malformed.put("https://spa.example.com?x=1", "a query");
+        malformed.put("https://spa.example.com#top", "a fragment");
+        for (Map.Entry<String, String> bad : malformed.entrySet())
+        {
+            props.getCors().setAllowedOrigins(List.of(SPA, bad.getKey()));
+            assertThatThrownBy(() -> new CorsConfig().corsFilter(props)).as(bad.getKey())
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("corej.cors.allowed-origins lists '" + bad.getKey() + "'")
+                    .hasMessageContaining(bad.getValue());
+        }
+        // CONTROL: the exact shapes start - a port, plain http (a local split test), the single
+        // trailing slash Spring trims, an IPv6 literal
+        props.getCors().setAllowedOrigins(List.of(SPA, "https://spa.example.com:8443",
+                "http://localhost:5173", "https://spa.example.com/", "https://[2001:db8::1]:8443"));
+        assertThat(new CorsConfig().corsFilter(props).isEnabled()).isTrue();
         props.getCors().setAllowedOrigins(List.of());
         assertThat(new CorsConfig().corsFilter(props).isEnabled())
                 .as("an empty list registers no CORS filter").isFalse();
@@ -92,7 +124,8 @@ class CorsAllowListTest
     @NestedTestConfiguration(NestedTestConfiguration.EnclosingConfiguration.OVERRIDE)
     @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties =
     {
-            "corej.cors.allowed-origins=" + SPA, "spring.servlet.multipart.max-file-size=1KB",
+            "corej.cors.allowed-origins=" + SPA + "," + API_PUBLIC,
+            "spring.servlet.multipart.max-file-size=1KB",
             "spring.servlet.multipart.max-request-size=1KB"
     })
     class Configured
@@ -150,6 +183,40 @@ class CorsAllowListTest
                 assertThat(r.headers().firstValue("Access-Control-Allow-Credentials")).as(method)
                         .isEmpty();
             }
+        }
+
+
+        /**
+         * RV-O13-M-A M1, the documented behaviour: behind a TLS proxy every browser origin is
+         * foreign to this service, the API's own public origin included — the proxy hands on its
+         * own scheme://host, and no forwarded header is trusted (no
+         * {@code server.forward-headers-strategy}). So a same-site caller — Swagger UI on the API's
+         * public origin — is a cross-origin caller here: its POST passes only because that origin
+         * is listed, and the same shape from an unlisted origin is refused 403, though its
+         * {@code X-Forwarded-*} headers name exactly the origin it sends. Red if forwarded-header
+         * trust were switched on (planted control: {@code server.forward-headers-strategy=native}
+         * makes the unlisted POST same-origin, 201).
+         */
+        @Test
+        void behindAProxyTheApisOwnPublicOriginPassesOnlyWhenListed() throws Exception
+        {
+            HttpResponse<String> listed = send(request("/api/sessions").header("Origin", API_PUBLIC)
+                    .header("X-Forwarded-Proto", "https")
+                    .header("X-Forwarded-Host", "corej-api.example.com")
+                    .POST(HttpRequest.BodyPublishers.noBody()));
+            assertThat(listed.statusCode()).as("the API's own public origin, listed")
+                    .isEqualTo(201);
+            assertThat(listed.headers().allValues("Access-Control-Allow-Origin"))
+                    .containsExactly(API_PUBLIC);
+            String unlisted = "https://corej-api-b.example.com";
+            HttpResponse<String> refused = send(request("/api/sessions").header("Origin", unlisted)
+                    .header("X-Forwarded-Proto", "https")
+                    .header("X-Forwarded-Host", "corej-api-b.example.com")
+                    .POST(HttpRequest.BodyPublishers.noBody()));
+            assertThat(refused.statusCode())
+                    .as("the same shape, unlisted: the forwarded headers are not trusted")
+                    .isEqualTo(403);
+            assertThat(refused.headers().firstValue("Access-Control-Allow-Origin")).isEmpty();
         }
 
 

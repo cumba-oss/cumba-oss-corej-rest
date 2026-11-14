@@ -1,6 +1,9 @@
 package net.cumba.corej.rest.config;
 
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -49,7 +52,7 @@ public class CorsConfig
      *            the service configuration
      * @return the registration; disabled (no filter at all) for an empty list
      * @throws IllegalStateException
-     *             at start-up for a blank origin or {@code *}: the list names exact origins
+     *             at start-up for an entry that is not an exact origin ({@link #refusal})
      */
     @Bean
     public FilterRegistrationBean<CorsFilter> corsFilter(CorejProperties aProperties)
@@ -57,10 +60,12 @@ public class CorsConfig
         List<String> origins = aProperties.getCors().getAllowedOrigins();
         for (String origin : origins)
         {
-            if (origin.isBlank() || origin.contains("*"))
+            String refusal = refusal(origin);
+            if (refusal != null)
             {
                 throw new IllegalStateException("corej.cors.allowed-origins lists '" + origin
-                        + "': give exact origins, https://host[:port], never a pattern or *");
+                        + "': " + refusal + " - give exact origins, https://host[:port], never a"
+                        + " pattern or *");
             }
         }
         CorsConfiguration cors = new CorsConfiguration();
@@ -76,5 +81,67 @@ public class CorsConfig
         registration.setOrder(Ordered.HIGHEST_PRECEDENCE);
         registration.setEnabled(!origins.isEmpty());
         return registration;
+    }
+
+
+    /**
+     * Why an allow-list entry is not an exact origin, or {@code null} when it is one (RV-O13-M-A
+     * L1): a browser's {@code Origin} is {@code scheme://host[:port]}, so an entry of any other
+     * shape never matches and would leave the deployment refusing the SPA it was meant to admit,
+     * silently. Refused at start-up: a blank entry, a pattern or {@code *}, an entry that is no
+     * URI, a scheme other than {@code http} / {@code https}, no host, user information, a path
+     * other than empty or {@code /} (Spring trims that one trailing slash), a query or a fragment.
+     *
+     * @param aOrigin
+     *            the entry as configured
+     * @return the reason it is refused, or {@code null}
+     */
+    static @Nullable String refusal(String aOrigin)
+    {
+        if (aOrigin.isBlank())
+        {
+            return "a blank entry";
+        }
+        if (aOrigin.contains("*"))
+        {
+            return "a pattern";
+        }
+        URI uri;
+        try
+        {
+            uri = new URI(aOrigin);
+        }
+        catch (URISyntaxException e)
+        {
+            return "not a URI (" + e.getReason() + ")";
+        }
+        String scheme = uri.getScheme();
+        if (scheme == null
+                || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)))
+        {
+            return "no http:// or https:// scheme";
+        }
+        if (uri.getHost() == null)
+        {
+            return "no host";
+        }
+        if (uri.getRawUserInfo() != null)
+        {
+            return "user information";
+        }
+        String path = uri.getRawPath();
+        if (path != null && !path.isEmpty() && !"/".equals(path))
+        {
+            return "a path";
+        }
+        if (uri.getRawQuery() != null)
+        {
+            return "a query";
+        }
+        if (uri.getRawFragment() != null)
+        {
+            return "a fragment";
+        }
+        return null;
     }
 }

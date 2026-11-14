@@ -286,11 +286,11 @@ class StudyValidationCheckRunnerTest
         {
             throw new AssertionError("the store must not be opened for a syntax refusal");
         };
-        assertThatThrownBy(() -> StudyValidationCheckRunner
-                .requireHeldCtPackages(List.of("sdtmct-2024-03-29", " "), Path.of("s.zip"), never))
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sdtmct-2024-03-29", " "), Path.of("s.zip"), never))
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'ctPackages'").hasMessageContaining("blank");
-        assertThatThrownBy(() -> StudyValidationCheckRunner.requireHeldCtPackages(
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
                 List.of("sdtmct-2024-03-29", "sdtmct-2024-03-29"), null, never))
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'ctPackages' names 'sdtmct-2024-03-29' twice");
@@ -314,29 +314,29 @@ class StudyValidationCheckRunnerTest
         Path store = ctStore(dir);
         StudyValidationCheckRunner.StoreOpener open = net.cumba.cdisc.metadata.store.MetadataStore::open;
 
-        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
                 List.of("adamct-2024-03-29", "sdtmct-2024-03-29"), store, open))
                         .as("held ids, any root, any order").doesNotThrowAnyException();
-        assertThatThrownBy(() -> StudyValidationCheckRunner
-                .requireHeldCtPackages(List.of("sdtmct-2024-03-29", "sdtmct-Draft"), store, open))
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sdtmct-2024-03-29", "sdtmct-Draft"), store, open))
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'ctPackages': 'sdtmct-Draft' "
                                 + net.cumba.corej.core.run.CtPresence.MALFORMED_ID);
-        assertThatThrownBy(() -> StudyValidationCheckRunner
-                .requireHeldCtPackages(List.of("sdtmct-2024-03-30"), store, open))
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sdtmct-2024-03-30"), store, open))
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'sdtmct-2024-03-30' is not held")
                         .hasMessageContaining(net.cumba.corej.core.run.CtPresence.UNKNOWN_RELEASE)
                         .hasMessageNotContaining("re-seed");
-        assertThatThrownBy(() -> StudyValidationCheckRunner
-                .requireHeldCtPackages(List.of("sdtmct-2025-03-28"), store, open))
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sdtmct-2025-03-28"), store, open))
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'sdtmct-2025-03-28' is not held")
                         .hasMessageContaining("re-seeding")
                         .hasMessageContaining("GET /api/meta/run-options").hasMessageNotContaining(
                                 net.cumba.corej.core.run.CtPresence.UNKNOWN_RELEASE);
-        assertThatThrownBy(() -> StudyValidationCheckRunner
-                .requireHeldCtPackages(List.of("sendct-2024-03-29"), store, open))
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sendct-2024-03-29"), store, open))
                         .as("an id of a root an SDTM run does not consume is still checked")
                         .isInstanceOf(BadRunRequestException.class)
                         .hasMessageContaining("'sendct-2024-03-29' is not held");
@@ -353,6 +353,52 @@ class StudyValidationCheckRunnerTest
 
 
     /**
+     * RV-O13-M-A L4: one request check opens the store the run reads ONCE for both of its readers —
+     * a short {@code metadataProducts} token resolves against its catalogue and every CT id is
+     * checked against what it holds — where it used to open it twice (an open inflates and hashes
+     * the whole store). A refusal of either kind costs the same single open, and a request naming
+     * neither opens nothing.
+     */
+    @Test
+    void storeBackedChecks_openTheStoreOnce(@TempDir Path dir) throws Exception
+    {
+        Path store = dir.resolve("ct-products.zip");
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2024-03-29", List.of()))
+                .publishedCtPackages(List.of("sdtmct-2024-03-29", "sdtmct-2025-03-28"))
+                .productCatalogue(List.of("standards/sdtmig/3-4")).write(store);
+        java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
+        StudyValidationCheckRunner.StoreOpener counting = path ->
+        {
+            opens.incrementAndGet();
+            return net.cumba.cdisc.metadata.store.MetadataStore.open(path);
+        };
+
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of("3-4"),
+                List.of("sdtmct-2024-03-29"), store, counting))
+                        .as("a short token AND a held CT id: both resolve")
+                        .doesNotThrowAnyException();
+        assertThat(opens.get()).as("one open for both checks").isEqualTo(1);
+
+        opens.set(0);
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(
+                List.of("no-such-product"), List.of("sdtmct-2024-03-29"), store, counting))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("no-such-product");
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of("3-4"),
+                List.of("sdtmct-2025-03-28"), store, counting))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'sdtmct-2025-03-28' is not held");
+        assertThat(opens.get()).as("one open per refused request").isEqualTo(2);
+
+        opens.set(0);
+        StudyValidationCheckRunner.requireStoreBackedFields(List.of(), List.of(), store, counting);
+        assertThat(opens.get()).as("nothing to check, nothing opened").isZero();
+    }
+
+
+    /**
      * C3: no store configured or the file missing, or a store that does not open (an
      * {@code IOException}, a {@code StoreFormatException} included): no pre-check — the engine runs
      * degraded (or fails with the store-format remedy) exactly as without an explicit list.
@@ -361,16 +407,17 @@ class StudyValidationCheckRunnerTest
     void ctPackages_noStoreOrAnUnopenableStoreIsNotPreChecked(@TempDir Path dir)
     {
         List<String> unheld = List.of("sdtmct-1999-01-01", "sdtmct-Draft");
-        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld, null, store ->
-        {
-            throw new AssertionError("no store to open");
-        })).doesNotThrowAnyException();
-        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld,
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(), unheld,
+                null, store ->
+                {
+                    throw new AssertionError("no store to open");
+                })).doesNotThrowAnyException();
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(), unheld,
                 dir.resolve("s.zip"), store ->
                 {
                     throw new java.io.IOException("unreadable");
                 })).doesNotThrowAnyException();
-        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld,
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(), unheld,
                 dir.resolve("s.zip"), store ->
                 {
                     throw new net.cumba.cdisc.metadata.store.StoreFormatException(store, 4, 5);

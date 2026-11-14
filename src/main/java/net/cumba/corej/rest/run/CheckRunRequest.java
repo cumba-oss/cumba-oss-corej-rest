@@ -48,8 +48,8 @@ import org.jspecify.annotations.Nullable;
  * {@code -ct}: handed to the engine as given
  * ({@code StudyValidationParams.Builder.controlledTerminologyPackages}), which then treats it as it
  * treats {@code -ct}. The request check before it is deliberately <b>stricter</b> than the engine
- * ({@code StudyValidationCheckRunner.requireHeldCtPackages}): a blank or repeated id is a 400, and
- * with a store that opens every id must be held, whatever its root.
+ * ({@code StudyValidationCheckRunner.requireStoreBackedFields}): a blank or repeated id is a 400,
+ * and with a store that opens every id must be held, whatever its root.
  * </p>
  */
 @Schema(description = "Parameters for a check run over a session's staged files")

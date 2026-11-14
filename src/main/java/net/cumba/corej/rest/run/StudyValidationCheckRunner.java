@@ -9,9 +9,11 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import net.cumba.cdisc.metadata.store.MetadataProductCatalogue;
 import net.cumba.cdisc.metadata.store.MetadataStore;
 import net.cumba.cdisc.metadata.store.MetadataStoreLocation;
 import net.cumba.cdisc.metadata.store.Presence;
+import net.cumba.cdisc.metadata.store.standards.ProductKeyResolver;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
 import net.cumba.corej.core.expr.eval.CollectedDateTokens;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
@@ -266,15 +268,14 @@ public class StudyValidationCheckRunner implements CheckRunner
         declareDatasets(StudyValidationParams.builder(), req);
         // An unresolvable metadataProducts token is a REQUEST error: reject it here with a
         // 400 like every other malformed field, not asynchronously on the run worker after a
-        // 201. The resolution below is the same choke point buildParams later calls with the
-        // identical inputs (resolveMetadataProducts), so the two sites cannot disagree in
-        // logic. An omitted/empty list stays legal whenever a rules package is selected -
-        // the packages' declared standards supply the products (R7); the file-only shape
-        // was already rejected above (V4).
-        resolveRequestedMetadataProducts(req, aMetadataStore);
-        // PLAN-feature-rest-report-surface RS1 (C3): an explicit CT list the store the run reads
-        // cannot serve is a request error too - a 400 here, before the 201
-        requireHeldCtPackages(req.ctPackages(),
+        // 201. The resolution is the one buildParams later applies (ProductKeyResolver over the
+        // catalogue of the same store), so the two sites cannot disagree in logic. An
+        // omitted/empty list stays legal whenever a rules package is selected - the packages'
+        // declared standards supply the products (R7); the file-only shape was already rejected
+        // above (V4). PLAN-feature-rest-report-surface RS1 (C3): an explicit CT list the store
+        // the run reads cannot serve is a request error too. Both read that store, opened once
+        // (RV-O13-M-A L4).
+        requireStoreBackedFields(req.metadataProducts(), req.ctPackages(),
                 MetadataStoreLocation.resolveConfiguredFile(aMetadataStore), MetadataStore::open);
         requireSessionFile(session, req.defineXmlFilename(), "defineXmlFilename");
         for (String name : req.rulesFilenames())
@@ -293,7 +294,7 @@ public class StudyValidationCheckRunner implements CheckRunner
     }
 
     /**
-     * How {@link #requireHeldCtPackages} opens a store: {@link MetadataStore#open}, or a test's.
+     * How {@link #requireStoreBackedFields} opens a store: {@link MetadataStore#open}, or a test's.
      */
     @FunctionalInterface
     interface StoreOpener
@@ -312,23 +313,31 @@ public class StudyValidationCheckRunner implements CheckRunner
     }
 
     /**
-     * The request check of {@link CheckRunRequest#ctPackages()} ({@code
-     * PLAN-feature-rest-report-surface} RS1, call C3) — <b>deliberately stricter than the
+     * The request checks that read the store the run reads, with <b>one</b> open of it (RV-O13-M-A
+     * L4: an open inflates and hashes the whole store): the {@code metadataProducts} tokens resolve
+     * against its catalogue, and the {@link CheckRunRequest#ctPackages()} check
+     * ({@code PLAN-feature-rest-report-surface} RS1, call C3) — <b>deliberately stricter than the
      * engine</b>, which filters the named ids per consumed CT root and enforces presence only once
      * a store serves the run.
      *
      * <ul>
-     * <li>A blank id, or an id named twice, is a 400 whatever the store (the CLI's {@code -ct}
-     * accepts a repeat; a request repeating one cannot have meant it).</li>
-     * <li>With a store that opens, every id must be {@link Presence#PRESENT}, <em>whatever its
+     * <li>A blank CT id, or one named twice, is a 400 whatever the store, before it is opened (the
+     * CLI's {@code -ct} accepts a repeat locally; a request repeating one cannot have meant
+     * it).</li>
+     * <li>A token that does not resolve is a 400 naming it — against an empty catalogue when no
+     * store resolves (only full-form keys resolve then), as {@link #resolveMetadataProducts}
+     * does.</li>
+     * <li>With a store that opens, every CT id must be {@link Presence#PRESENT}, <em>whatever its
      * root</em> — an {@code adamct-…} id on an SDTM run included, though the engine would ignore it
      * — else a 400 naming the field, the id and why: malformed, no CDISC CT release of that date
      * (the store's published list is non-empty and lacks it), or not held (a seeding gap). The
      * browser's picker offers only held packages, so it can never name one either.</li>
-     * <li>No store configured, the file missing, or an {@link IOException} opening it: no check —
-     * the engine runs the R2 degraded run (CT rules SKIP) exactly as for a missing store, and the
+     * <li>No store configured, the file missing, or an {@link IOException} opening it: no CT check
+     * — the engine runs the R2 degraded run (CT rules SKIP) exactly as for a missing store, and the
      * list is not enforced there. A {@code StoreFormatException} (an {@code IOException}) keeps
-     * today's path: the run fails with the store-format remedy ({@code RunExecutor}).</li>
+     * today's path: the run fails with the store-format remedy ({@code RunExecutor}). The tokens
+     * then resolve against {@link MetadataProductCatalogue#open}'s own reading of the failure — the
+     * one path that opens a second time.</li>
      * </ul>
      *
      * <p>
@@ -337,17 +346,20 @@ public class StudyValidationCheckRunner implements CheckRunner
      * {@code failureKind: INPUT}.
      * </p>
      *
+     * @param aTokens
+     *            the requested {@code metadataProducts} tokens
      * @param aIds
-     *            the requested ids, in order
+     *            the requested CT package ids, in order
      * @param aStore
      *            the store the run reads ({@link MetadataStoreLocation#resolveConfiguredFile} of
      *            {@link #configuredRunStore}), or {@code null} when none resolves to a file
      * @param aOpener
      *            opens {@code aStore}
      * @throws BadRunRequestException
-     *             on the first id refused, naming it
+     *             on the first token or id refused, naming it
      */
-    static void requireHeldCtPackages(List<String> aIds, @Nullable Path aStore, StoreOpener aOpener)
+    static void requireStoreBackedFields(List<String> aTokens, List<String> aIds,
+            @Nullable Path aStore, StoreOpener aOpener)
     {
         Set<String> seen = new HashSet<>();
         for (String id : aIds)
@@ -361,37 +373,82 @@ public class StudyValidationCheckRunner implements CheckRunner
                 throw new BadRunRequestException("'ctPackages' names '" + id + "' twice");
             }
         }
-        if (aIds.isEmpty() || aStore == null)
+        if (aStore == null)
+        {
+            resolveTokens(aTokens, MetadataProductCatalogue.of(Set.of()));
+            return;
+        }
+        if (aTokens.isEmpty() && aIds.isEmpty())
         {
             return;
         }
         try (MetadataStore store = aOpener.open(aStore))
         {
-            List<String> published = store.publishedCtPackages();
-            for (String id : aIds)
+            if (!aTokens.isEmpty())
             {
-                Presence presence = store.presence(id);
-                if (presence == Presence.MALFORMED)
-                {
-                    throw new BadRunRequestException("'ctPackages': '" + id + "' "
-                            + CtPresence.MALFORMED_ID + " (expected <family>ct-<yyyy-mm-dd>)");
-                }
-                if (presence == Presence.ABSENT)
-                {
-                    throw new BadRunRequestException("'ctPackages': '" + id
-                            + "' is not held by this server's metadata store - "
-                            + (!published.isEmpty() && !published.contains(id)
-                                    ? CtPresence.UNKNOWN_RELEASE
-                                    : "re-seeding the store with it would supply it")
-                            + "; GET /api/meta/run-options lists the packages it holds");
-                }
+                resolveTokens(aTokens,
+                        MetadataProductCatalogue.of(new LinkedHashSet<>(store.productCatalogue())));
             }
+            requireHeld(aIds, store);
         }
         catch (IOException e)
         {
-            // C3: unopenable (a StoreFormatException included) - no pre-check; the run degrades,
-            // or fails with the store-format remedy, exactly as without an explicit list
+            // C3: unopenable (a StoreFormatException included) - no CT pre-check; the run
+            // degrades, or fails with the store-format remedy, exactly as without an explicit list
             LOG.debug("ctPackages not pre-checked: the metadata store {} does not open", aStore, e);
+            if (!aTokens.isEmpty())
+            {
+                resolveTokens(aTokens, MetadataProductCatalogue.open(aStore));
+            }
+        }
+    }
+
+
+    /** The tokens resolved against {@code aCatalogue}; an unresolvable one is a 400 naming it. */
+    private static void resolveTokens(List<String> aTokens, MetadataProductCatalogue aCatalogue)
+    {
+        if (aTokens.isEmpty())
+        {
+            return;
+        }
+        try
+        {
+            ProductKeyResolver.resolveAll(aTokens, aCatalogue);
+        }
+        catch (IllegalArgumentException e)
+        {
+            String message = e.getMessage();
+            throw new BadRunRequestException(
+                    message != null ? message : "invalid 'metadataProducts'", e);
+        }
+    }
+
+
+    /** Every id {@link Presence#PRESENT} in the opened {@code aStore}, else the C3 400. */
+    private static void requireHeld(List<String> aIds, MetadataStore aStore)
+    {
+        if (aIds.isEmpty())
+        {
+            return;
+        }
+        List<String> published = aStore.publishedCtPackages();
+        for (String id : aIds)
+        {
+            Presence presence = aStore.presence(id);
+            if (presence == Presence.MALFORMED)
+            {
+                throw new BadRunRequestException("'ctPackages': '" + id + "' "
+                        + CtPresence.MALFORMED_ID + " (expected <family>ct-<yyyy-mm-dd>)");
+            }
+            if (presence == Presence.ABSENT)
+            {
+                throw new BadRunRequestException(
+                        "'ctPackages': '" + id + "' is not held by this server's metadata store - "
+                                + (!published.isEmpty() && !published.contains(id)
+                                        ? CtPresence.UNKNOWN_RELEASE
+                                        : "re-seeding the store with it would supply it")
+                                + "; GET /api/meta/run-options lists the packages it holds");
+            }
         }
     }
 
@@ -400,9 +457,11 @@ public class StudyValidationCheckRunner implements CheckRunner
      * The single resolution path for {@link CheckRunRequest#metadataProducts()}: tokens resolve
      * against the server's configured product catalogue (since cache P4 the unified metadata
      * store's {@code MetadataProductCatalogue}; full-key tokens resolve without it). Called by
-     * {@link #validate(CheckRunRequest, Session)} - to reject a bad token with a 400 before a run
-     * exists - and by {@link #buildParams(CheckRun, Session)} - to hand the engine the resolved
-     * keys. One method, same inputs, so the two sites cannot diverge.
+     * {@link #buildParams(CheckRun, Session)} to hand the engine the resolved keys;
+     * {@link #validate(CheckRunRequest, Session)} rejects a bad token with a 400 before a run
+     * exists through {@link #requireStoreBackedFields}, which applies the same
+     * {@code ProductKeyResolver} to the catalogue of the same store (opened once with the CT check,
+     * RV-O13-M-A L4), so the two sites cannot diverge.
      *
      * @param req
      *            the request whose {@code metadataProducts} tokens are resolved
@@ -425,9 +484,10 @@ public class StudyValidationCheckRunner implements CheckRunner
 
     /**
      * {@link #resolveMetadataProducts} as a request check: an unresolvable token is a
-     * {@link BadRunRequestException} naming it. One method for {@code validate} (the 400) and
-     * {@code buildParams} (the run, where it fails the run with {@code failureKind: INPUT}), so the
-     * two cannot classify the same token differently.
+     * {@link BadRunRequestException} naming it, the classification {@code validate}'s
+     * {@link #requireStoreBackedFields} applies too; here for {@code buildParams} (the run, where
+     * it fails the run with {@code failureKind: INPUT}), so the two cannot classify the same token
+     * differently.
      *
      * @param req
      *            the request whose {@code metadataProducts} tokens are resolved

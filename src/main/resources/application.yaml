@@ -131,12 +131,14 @@ corej:
     directory:
   # The split deployment (PLAN-feature-rest-report-surface.md RS4): the web SPA at an origin of its
   # own - its nginx image's API_BASE_URL - calls this service directly. List that SPA origin here
-  # (COREJ_CORS_ALLOWEDORIGINS, comma-separated): exact origins, https://host[:port], never a
-  # pattern or *; no credentials (this service has no cookie). Empty - the default, every
-  # same-origin shape (nginx proxying /api, the SPA bundled into the jar) - registers no CORS
-  # handling at all. The web container's /api fallback needs the SPA origin here too: this service
-  # trusts no forwarded header, so a fallback POST carrying Origin: <the SPA> is a cross-origin
-  # request to it, refused 403 "Invalid CORS request" without the entry.
+  # (COREJ_CORS_ALLOWEDORIGINS, comma-separated): exact origins, http(s)://host[:port], never a
+  # pattern or *, no path, query, fragment or user information (start-up refuses each); no
+  # credentials (this service has no cookie). Empty - the default, every same-origin shape (nginx
+  # proxying /api, the SPA bundled into the jar) - registers no CORS handling at all. Set, it
+  # covers all of /api/**, and this service trusts no forwarded header: behind a proxy EVERY
+  # browser origin that reaches it must be listed - the web container's /api fallback (the SPA's
+  # origin) and, if Swagger UI is used, the API's own public origin - or its POST / PATCH / DELETE
+  # is refused 403 "Invalid CORS request".
   cors:
     allowed-origins: []
   runs:

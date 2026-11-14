@@ -37,9 +37,12 @@
 #  cors:
 #    # The web SPA at an origin of its own (its nginx image's API_BASE_URL) calling this
 #    # service directly: its origin, exactly (several: a list). Empty registers no CORS at
-#    # all. The web container's /api fallback needs the SPA origin here too.
+#    # all. Behind a proxy every browser origin that reaches this service must be listed: the
+#    # web container's /api fallback (the SPA's origin) and, if Swagger UI is used, the API's
+#    # own public origin.
 #    allowed-origins:
 #      - https://corej.example.com
+#      - https://corej-api.example.com
 
 # Production hardening: the API documentation endpoints are on by default.
 #springdoc:

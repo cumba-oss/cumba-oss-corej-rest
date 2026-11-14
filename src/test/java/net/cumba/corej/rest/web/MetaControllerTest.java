@@ -527,20 +527,59 @@ class MetaControllerTest
 
 
     /**
-     * RS1 (C4): no store configured, or a store that cannot be opened, offers no CT package (the
-     * products list is empty then too); never a 500.
+     * RS1 (C4): no store configured, or a store that cannot be opened, offers no CT package and no
+     * product; never a 500.
      */
     @Test
-    void heldCtPackagesIsEmptyWithoutAStoreOrWhenItDoesNotOpen(@TempDir Path dir)
+    void theStoreOfferIsEmptyWithoutAStoreOrWhenItDoesNotOpen(@TempDir Path dir)
     {
-        assertThat(MetaController.heldCtPackages(null, store ->
+        MetaController.StoreOffer none = MetaController.storeOffer(null, store ->
         {
             throw new AssertionError("no store to open");
-        })).isEmpty();
-        assertThat(MetaController.heldCtPackages(dir.resolve("store.zip"), store ->
+        }, false);
+        assertThat(none.productKeys()).isEmpty();
+        assertThat(none.ctPackages()).isEmpty();
+        MetaController.StoreOffer unreadable = MetaController.storeOffer(dir.resolve("store.zip"),
+                store ->
+                {
+                    throw new IOException("unreadable");
+                }, false);
+        assertThat(unreadable.productKeys()).isEmpty();
+        assertThat(unreadable.ctPackages()).isEmpty();
+    }
+
+
+    /**
+     * RV-O13-M-A L4: {@code run-options} opens the store the runs read ONCE for both of its offers
+     * — the product catalogue and the held CT packages — where it used to open it twice (an open
+     * inflates and hashes the whole store); a store-format problem is still the 503.
+     */
+    @Test
+    void theStoreOfferOpensTheStoreOnce(@TempDir Path dir) throws IOException
+    {
+        Path store = dir.resolve("offer.zip");
+        new MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2024-03-29", List.of()))
+                .publishedCtPackages(List.of("sdtmct-2024-03-29", "sdtmct-2025-03-28"))
+                .productCatalogue(List.of("standards/sdtmig/3-4", "standards/adam/adamig-1-3"))
+                .write(store);
+        java.util.concurrent.atomic.AtomicInteger opens = new java.util.concurrent.atomic.AtomicInteger();
+        MetaController.StoreOffer offer = MetaController.storeOffer(store, path ->
         {
-            throw new IOException("unreadable");
-        })).isEmpty();
+            opens.incrementAndGet();
+            return net.cumba.cdisc.metadata.store.MetadataStore.open(path);
+        }, false);
+        assertThat(offer.productKeys()).containsExactly("standards/sdtmig/3-4",
+                "standards/adam/adamig-1-3");
+        assertThat(offer.ctPackages()).containsExactly("sdtmct-2024-03-29");
+        assertThat(opens.get()).as("one open for both offers").isEqualTo(1);
+
+        assertThatThrownBy(() -> MetaController.storeOffer(store, path ->
+        {
+            throw new net.cumba.cdisc.metadata.store.StoreFormatException(path, 4, 5);
+        }, true)).isInstanceOfSatisfying(ResponseStatusException.class,
+                e -> assertThat(e.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
     }
 
 

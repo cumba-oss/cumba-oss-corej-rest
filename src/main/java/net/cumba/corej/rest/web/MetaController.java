@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -25,7 +26,6 @@ import net.cumba.cdisc.metadata.store.StoreFormatException;
 import net.cumba.cdisc.metadata.store.StoredCodetables;
 import net.cumba.corej.core.RulePackageManifest;
 import net.cumba.corej.core.exec.ScopeMatcher;
-import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.run.StudyValidationService;
 import net.cumba.corej.rest.config.CacheSeedInitializer;
 import net.cumba.corej.rest.config.CorejProperties;
@@ -116,53 +116,73 @@ public class MetaController
                     + "former standards / families / defaultFamily fields are gone.")
     public RunOptions runOptions()
     {
-        // The catalogue of the store the RUNS read (review round 3, M-REST-TIER): the
-        // deployment's target-store outranks the ambient configuration here as for the run.
-        MetadataProductCatalogue catalogue = ConfiguredProductCatalogue.configuredFrom(
-                net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
-        StoreFormatException problem = catalogue.storeFormatProblem();
-        if (problem != null)
-        {
-            // Review round 1 (REST L4): an old-format store used to surface here as an EMPTY
-            // product list — indistinguishable from "no store configured" — while every run on
-            // it failed. The form now learns the real cause, with this surface's remedy.
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
-                    problem.describe() + "." + CacheSeedInitializer.storeFormatRemedy(problem,
-                            properties.getCacheSeed().isEnabled()));
-        }
+        // The store the RUNS read (review round 3, M-REST-TIER): the deployment's target-store
+        // outranks the ambient configuration here as for the run. Opened ONCE for both of its
+        // offers, the products and the held CT packages (RV-O13-M-A L4: an open inflates and
+        // hashes the whole store).
         Path store = MetadataStoreLocation.resolveConfiguredFile(
                 net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
-        return runOptions(catalogue.keys(), heldCtPackages(store, MetadataStore::open));
+        StoreOffer offer = storeOffer(store, MetadataStore::open,
+                properties.getCacheSeed().isEnabled());
+        return runOptions(offer.productKeys(), offer.ctPackages());
     }
 
+    /**
+     * What the run form offers from one store: its declarable product catalogue and the CT packages
+     * it holds.
+     *
+     * @param productKeys
+     *            the catalogue's {@code standards/...} keys, in the store's order
+     * @param ctPackages
+     *            the held CT package ids ({@link MetadataStore#heldCtPackageIds()}: sorted)
+     */
+    record StoreOffer(Set<String> productKeys, List<String> ctPackages)
+    {
+    }
 
     /**
-     * The CT packages the store the runs read holds ({@link MetadataStore#heldCtPackageIds()}:
-     * {@code PRESENT}, sorted) — the run form's CT Packages offer
-     * ({@code PLAN-feature-rest-report-surface} RS1, call C4).
+     * The run form's offer from the store the runs read, opened once ({@code
+     * PLAN-feature-rest-report-surface} RS1 call C4; RV-O13-M-A L4): its product catalogue (the
+     * keys {@link MetadataProductCatalogue#open} reads) and its held CT packages
+     * ({@link MetadataStore#heldCtPackageIds()}, sorted).
      *
      * @param aStore
      *            the store file the runs read, or {@code null} when none is configured or the
      *            configured file is missing
      * @param aOpener
      *            opens it
-     * @return the held ids, sorted; empty without a store, or when it cannot be opened (a
-     *         store-format problem is the {@code run-options} 503, raised before this is asked)
+     * @param aSeedingEnabled
+     *            whether start-up seeding is on (it picks the store-format remedy)
+     * @return both lists; empty without a store, or when it cannot be opened
+     * @throws ResponseStatusException
+     *             with HTTP 503 when the store has a format this engine refuses (review round 1,
+     *             REST L4: an empty product list would read as "no store configured" while every
+     *             run on it fails), naming the problem and this deployment's remedy
      */
-    static List<String> heldCtPackages(@Nullable Path aStore, StoreOpener aOpener)
+    static StoreOffer storeOffer(@Nullable Path aStore, StoreOpener aOpener,
+            boolean aSeedingEnabled)
     {
         if (aStore == null)
         {
-            return List.of();
+            return new StoreOffer(Set.of(), List.of());
         }
         try (MetadataStore opened = aOpener.open(aStore))
         {
-            return opened.heldCtPackageIds();
+            return new StoreOffer(new LinkedHashSet<>(opened.productCatalogue()),
+                    opened.heldCtPackageIds());
+        }
+        catch (StoreFormatException problem)
+        {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
+                    problem.describe() + "."
+                            + CacheSeedInitializer.storeFormatRemedy(problem, aSeedingEnabled),
+                    problem);
         }
         catch (IOException e)
         {
-            LOG.warn("Metadata store {} could not be read for its CT packages", aStore, e);
-            return List.of();
+            LOG.warn("Metadata store {} could not be read for its products and CT packages", aStore,
+                    e);
+            return new StoreOffer(Set.of(), List.of());
         }
     }
 
