@@ -308,6 +308,37 @@ changed the errata register: when its loss comes with seed warnings (a failed fe
 the store is kept on its old register and the next start retries. Unlike the CLI and the data
 browser, a start-up seed does not check whether another program published the store while it ran.
 
+## An explicit CT selection (`ctPackages`)
+
+(PLAN-feature-rest-report-surface RS1.) A run request may name its controlled terminology in
+`ctPackages` — package ids such as `sdtmct-2024-03-29`, in order, the CLI's `-ct`. A non-empty list
+is what the run uses: the define's `def:Standards` and the Trial Summary are then out of play. Empty
+or absent keeps that default. `GET /api/meta/run-options` lists in `ctPackages` the packages the
+store the runs read holds, sorted. The request check is **stricter than the CLI's**: a blank id or
+an id named twice is a 400, and with a store configured every id must be held by it — whatever its
+standard, an `adamct-…` id on an SDTM run included — else a 400 naming the id and why (not a valid
+id, no CDISC CT release of that date, or not held: re-seed). Without a store, or with one that does
+not open, nothing is pre-checked: the run degrades as it would without the list (CT rules SKIP).
+`GET /api/info` states the `ctPackages` capability, so the CLI's `--remote -ct` forwards the list
+only to a server that reads it.
+
+
+## The web SPA at an origin of its own (`corej.cors.allowed-origins`)
+
+(PLAN-feature-rest-report-surface RS4.) By default the web SPA reaches this service on its own
+origin — nginx proxies `/api`, or the SPA is bundled into the jar — and no CORS is involved. For a
+split deployment (the SPA at `https://corej.example.com` calling this service at
+`https://corej-api.example.com` directly, the SPA image's `API_BASE_URL`), list the SPA's origin in
+`corej.cors.allowed-origins` (`COREJ_CORS_ALLOWEDORIGINS`, comma-separated): exact origins, never a
+pattern or `*` (start-up refuses one). Cross-origin calls to `/api/**` are then allowed with GET,
+POST, PATCH and DELETE and the headers `Content-Type` and `Accept`, without credentials (the
+service has no cookie and no session); an error answer (a 404 problem, an upload over the size cap)
+carries the CORS headers too. An empty list — the default — registers no CORS handling at all. ⚠
+The SPA container's `/api` fallback needs the SPA's origin in the list as well: this service trusts
+no forwarded header, so a fallback request carrying the SPA's `Origin` is a cross-origin request to
+it, refused `403 Invalid CORS request` without the entry.
+
+
 ## The metadata store's codetables
 
 The CDISC codetable rules read the store's codetables part, seeded from the codetable mapping files

@@ -365,8 +365,9 @@ class RunExecutorTest
 
     /**
      * CQ10 (a) (PLAN-ct-packages-default-and-ts-source): the engine's CT abort tells the user to
-     * fill a CT Packages field REST does not have, so this surface appends its own remedy — for the
-     * Trial Summary source and the define source alike — and leaves every other failure alone.
+     * fill the CT Packages field, so this surface appends its own spelling of it — since
+     * PLAN-feature-rest-report-surface RS1 (C6) the request's {@code ctPackages} — for the Trial
+     * Summary source and the define source alike, and leaves every other failure alone.
      */
     @Test
     void aCtAbortNamesTheRemedyThisSurfaceCanFollow()
@@ -384,7 +385,10 @@ class RunExecutorTest
             assertThat(RunExecutor.failureMessage(
                     new net.cumba.corej.core.run.StudyValidationException(ts), seeding))
                             .startsWith(ts).endsWith(RunExecutor.CT_HATCH_REMEDY)
-                            .contains("re-seed the server's metadata store").contains("-ct <id>");
+                            .contains("re-seed the server's metadata store")
+                            // RS1 (C6): the service HAS the field now - the remedy names it
+                            .contains("'ctPackages'").contains("GET /api/meta/run-options")
+                            .doesNotContain("has no CT Packages field");
         }
         assertThat(RunExecutor.failureMessage(new net.cumba.corej.core.run.StudyValidationException(
                 "Controlled-terminology package 'sdtmct-2020-01-01' was requested, but it is not"
@@ -422,10 +426,12 @@ class RunExecutorTest
         {
             assertThat(RunExecutor.failureMessage(
                     new net.cumba.corej.core.run.StudyValidationException(unknown), seeding))
-                            .startsWith(unknown).contains("-ct <id>").doesNotContain("seed");
+                            .startsWith(unknown).contains("'ctPackages'").doesNotContain("seed")
+                            .doesNotContain("has no CT Packages field");
             assertThat(RunExecutor.failureMessage(
                     new net.cumba.corej.core.run.StudyValidationException(malformed), seeding))
-                            .startsWith(malformed).contains("-ct <id>").doesNotContain("seed");
+                            .startsWith(malformed).contains("'ctPackages'").doesNotContain("seed")
+                            .doesNotContain("has no CT Packages field");
             assertThat(RunExecutor.failureMessage(
                     new net.cumba.corej.core.run.StudyValidationException(unseeded), seeding))
                             .startsWith(unseeded).endsWith(RunExecutor.CT_HATCH_REMEDY)

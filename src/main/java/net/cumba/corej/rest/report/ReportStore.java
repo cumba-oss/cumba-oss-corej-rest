@@ -75,6 +75,13 @@ public class ReportStore
      */
     private final Map<String, Cached<List<V2Findings.Finding>>> findingsCache;
 
+    /**
+     * The {@code Rules_Report} rows projected from the v2 document ({@code
+     * PLAN-feature-rest-report-surface} RS2): one v2 parse per TTL, never the whole v2 tree — the
+     * document carries every finding, the projection a few hundred rows.
+     */
+    private final Map<String, Cached<List<RuleReportRow>>> rulesCache;
+
     private volatile Path dir;
 
     private volatile boolean dirIsTemp;
@@ -97,6 +104,7 @@ public class ReportStore
         int max = Math.max(1, cfg.getMaxEntries());
         this.cache = Collections.synchronizedMap(new LruCache<>(max));
         this.findingsCache = Collections.synchronizedMap(new LruCache<>(max));
+        this.rulesCache = Collections.synchronizedMap(new LruCache<>(max));
     }
 
 
@@ -124,6 +132,7 @@ public class ReportStore
     {
         Files.writeString(fileFor(runId), reportJson, StandardCharsets.UTF_8);
         cache.remove(runId);
+        rulesCache.remove(runId);
     }
 
 
@@ -151,7 +160,8 @@ public class ReportStore
     /**
      * Persist a run's v2 combined-finding report JSON (one object per finding, carrying its
      * location plus its rows) as a sibling artifact {@code report-v2-<runId>.json}. Served verbatim
-     * by {@code GET /report-v2}; not parsed into section DTOs, so it is not cached.
+     * by {@code GET /report-v2}; its findings and its {@code Rules_Report} projection are cached
+     * parsed ({@code findingsCache}, {@code rulesCache}) and dropped here.
      *
      * @param runId
      *            the run id
@@ -164,6 +174,7 @@ public class ReportStore
     {
         Files.writeString(fileForV2(runId), reportJson, StandardCharsets.UTF_8);
         findingsCache.remove(runId);
+        rulesCache.remove(runId);
     }
 
 
@@ -547,15 +558,63 @@ public class ReportStore
     }
 
 
-    /** The per-rule outcomes ({@code Rules_Report}). */
+    /**
+     * The per-rule outcomes ({@code Rules_Report}), with the v2 rule metadata
+     * ({@code PLAN-feature-rest-report-surface} RS2): read from the run's v2 document when it has
+     * one — the v1 document is frozen and the engine strips those keys from it — through
+     * {@code rulesCache}; from the v1 tree, the three fields {@code null}, for a run persisted
+     * without a v2 document. A v2 document without the keys (written before the engine carried
+     * them) yields {@code null} for them. A corrupt v2 document is an error, never a silent v1
+     * fallback.
+     *
+     * @param runId
+     *            the run id
+     * @return the rows, in the document's order
+     * @throws UncheckedIOException
+     *             when the document cannot be read or is not JSON
+     */
     public List<RuleReportRow> rules(String runId)
     {
+        if (!hasReportV2(runId))
+        {
+            return rulesOf(tree(runId), false);
+        }
+        Cached<List<RuleReportRow>> entry = rulesCache.get(runId);
+        if (entry != null && !isExpired(entry))
+        {
+            return entry.value();
+        }
+        rulesCache.remove(runId);
+        List<RuleReportRow> rows;
+        try
+        {
+            rows = List
+                    .copyOf(rulesOf(mapper.readTree(Files.readAllBytes(fileForV2(runId))), true));
+        }
+        catch (IOException e)
+        {
+            throw new UncheckedIOException("Failed to read v2 report for run " + runId, e);
+        }
+        catch (JacksonException e)
+        {
+            throw new UncheckedIOException("Corrupt v2 report file for run " + runId,
+                    new IOException(e));
+        }
+        rulesCache.put(runId, new Cached<>(rows, Instant.now()));
+        return rows;
+    }
+
+
+    /** The {@code Rules_Report} rows of a document; {@code aV2}: with the v2 rule metadata. */
+    private static List<RuleReportRow> rulesOf(JsonNode aDocument, boolean aV2)
+    {
         List<RuleReportRow> out = new ArrayList<>();
-        for (JsonNode n : array(tree(runId), "Rules_Report"))
+        for (JsonNode n : array(aDocument, "Rules_Report"))
         {
             out.add(new RuleReportRow(text(n, "core_id"), text(n, "version"),
                     text(n, "cdisc_rule_id"), text(n, "fda_rule_id"), text(n, "message"),
-                    text(n, "status")));
+                    text(n, "status"), aV2 ? text(n, "pmda_rule_id") : null,
+                    aV2 ? text(n, "severity") : null, aV2 ? text(n, "relrec_key") : null));
         }
         return out;
     }
@@ -574,6 +633,7 @@ public class ReportStore
     {
         cache.remove(runId);
         findingsCache.remove(runId);
+        rulesCache.remove(runId);
         try
         {
             Files.deleteIfExists(runRecordFileFor(runId));
@@ -892,6 +952,7 @@ public class ReportStore
     {
         cache.clear();
         findingsCache.clear();
+        rulesCache.clear();
         if (dirIsTemp && dir != null)
         {
             deleteRecursively(dir);

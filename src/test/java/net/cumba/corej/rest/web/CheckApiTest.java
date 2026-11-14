@@ -517,6 +517,35 @@ class CheckApiTest
 
 
     /**
+     * {@code PLAN-feature-rest-report-surface} RS1 (C1 / C2): the strict top-level reader accepts
+     * {@code ctPackages} and the run carries it as given, order kept; a repeated id or a
+     * {@code null} inside it is a 400 naming the field, never a run.
+     */
+    @Test
+    void startWithCtPackagesCarriesThemToTheRunAndRefusesARepeat() throws Exception
+    {
+        String runId = startCheck(createSession(), "{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],"
+                + "\"ctPackages\":[\"sdtmct-2024-03-29\",\"adamct-2024-03-29\"]}");
+        assertEquals(List.of("sdtmct-2024-03-29", "adamct-2024-03-29"),
+                runRegistry.get(runId).request().ctPackages());
+
+        String session = createSession();
+        mvc.perform(
+                post("/api/sessions/{id}/checks", session).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],"
+                                + "\"ctPackages\":[\"sdtmct-2024-03-29\",\"sdtmct-2024-03-29\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail", containsString("'ctPackages'")));
+        mvc.perform(post("/api/sessions/{id}/checks", session)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"rulesPackages\":[\"cdisc-sdtmig-3-4\"],\"ctPackages\":[null]}"))
+                .andExpect(status().isBadRequest());
+        assertTrue(runRegistry.all().stream().noneMatch(r -> session.equals(r.sessionId())),
+                "no run was started");
+    }
+
+
+    /**
      * CDC-T18: a declaration the engine refuses — one dataset with two domains, a scenario
      * declaration without {@code =DOMAIN:SCENARIO}, one dataset in two scenarios — is a 400 naming
      * the key and carrying the engine's words; and a {@code null} inside either list is a 400 too

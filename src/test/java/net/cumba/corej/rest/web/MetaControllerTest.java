@@ -473,13 +473,74 @@ class MetaControllerTest
     {
         System.setProperty("corej.rules.dir", rulesDir.toString());
 
-        MetaController.RunOptions opts = new MetaController()
-                .runOptions(new java.util.LinkedHashSet<>(
-                        List.of("standards/sdtmig/3-4", "standards/adam/adamig-1-3")));
+        MetaController.RunOptions opts = new MetaController().runOptions(
+                new java.util.LinkedHashSet<>(
+                        List.of("standards/sdtmig/3-4", "standards/adam/adamig-1-3")),
+                List.of("adamct-2024-03-29", "sdtmct-2024-03-29"));
 
         assertThat(opts.packages()).isEmpty();
         assertThat(opts.defineVersions()).contains("2.1.0");
         assertThat(opts.metadataProducts()).containsExactly("adam/adamig-1-3", "sdtmig/3-4");
+        // RS1 (C4): the assembly carries the store's CT list as handed over
+        assertThat(opts.ctPackages()).containsExactly("adamct-2024-03-29", "sdtmct-2024-03-29");
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS1 (C4): {@code run-options} offers the CT packages
+     * the store the RUNS read holds — {@code heldCtPackageIds()}, in the store's sorted order — so
+     * the web form's CT Packages picker can only name a package the run can serve. A published
+     * package the store does not hold is not offered; the deployment's named store outranks an
+     * ambient one, as for the products.
+     */
+    @Test
+    void runOptionsOffersTheHeldCtPackagesOfTheStoreTheRunsReadSorted() throws IOException
+    {
+        writeManifest();
+        System.setProperty("corej.rules.dir", rulesDir.toString());
+        Path named = rulesDir.resolve("named-ct.zip");
+        new MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2024-03-29", List.of()))
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "adamct-2024-03-29", List.of()))
+                .publishedCtPackages(
+                        List.of("sdtmct-2024-03-29", "sdtmct-2025-03-28", "adamct-2024-03-29"))
+                .productCatalogue(List.of()).write(named);
+        Path ambient = rulesDir.resolve("ambient-ct.zip");
+        new MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sendct-2024-03-29", List.of()))
+                .publishedCtPackages(List.of("sendct-2024-03-29")).productCatalogue(List.of())
+                .write(ambient);
+        System.setProperty(StoreMetadataProviderFactory.STORE_PROPERTY, ambient.toString());
+        CorejProperties props = new CorejProperties();
+        props.getCacheSeed().setEnabled(false);
+        props.getCacheSeed().setTargetStore(named.toString());
+
+        assertThat(new MetaController(props).runOptions().ctPackages())
+                .containsExactly("adamct-2024-03-29", "sdtmct-2024-03-29");
+        // ... a deployment naming no store reads the ambient one
+        assertThat(new MetaController().runOptions().ctPackages())
+                .containsExactly("sendct-2024-03-29");
+    }
+
+
+    /**
+     * RS1 (C4): no store configured, or a store that cannot be opened, offers no CT package (the
+     * products list is empty then too); never a 500.
+     */
+    @Test
+    void heldCtPackagesIsEmptyWithoutAStoreOrWhenItDoesNotOpen(@TempDir Path dir)
+    {
+        assertThat(MetaController.heldCtPackages(null, store ->
+        {
+            throw new AssertionError("no store to open");
+        })).isEmpty();
+        assertThat(MetaController.heldCtPackages(dir.resolve("store.zip"), store ->
+        {
+            throw new IOException("unreadable");
+        })).isEmpty();
     }
 
 

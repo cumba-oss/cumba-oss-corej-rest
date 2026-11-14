@@ -145,6 +145,64 @@ class ReportStoreCacheAndLifecycleTest
     }
 
 
+    /** A v2 document carrying one {@code Rules_Report} row of the given declared severity. */
+    private static String rulesV2(String aSeverity)
+    {
+        return "{\"Report_Version\":\"2.0\",\"Findings\":[],\"Rules_Report\":[{\"core_id\":"
+                + "\"CORE-1\",\"status\":\"SUCCESS\",\"severity\":\"" + aSeverity + "\"}]}";
+    }
+
+
+    private static String severity(ReportStore aStore)
+    {
+        return aStore.rules(RUN).get(0).severity();
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS2: the v2 {@code Rules_Report} projection is
+     * cached like the findings — served from the cache while its TTL runs, re-read once it expires
+     * — and dropped at each of the four eviction sites: {@code persist}, {@code persistV2},
+     * {@code delete} and {@code shutdown}.
+     */
+    @Test
+    void theRulesProjectionIsCachedAndEvictedAtTheFourSites(@TempDir Path dir) throws Exception
+    {
+        Path v2 = dir.resolve("report-v2-" + RUN + ".json");
+        ReportStore store = newStore(dir, Duration.ofMinutes(30));
+        store.persist(RUN, report("SDTMIG"));
+        store.persistV2(RUN, rulesV2("Error"));
+        assertThat(severity(store)).isEqualTo("Error");
+        Files.writeString(v2, rulesV2("Warning"));
+        assertThat(severity(store)).as("served from the cache while its TTL runs")
+                .isEqualTo("Error");
+
+        store.persist(RUN, report("SDTMIG"));
+        assertThat(severity(store)).as("persist evicts").isEqualTo("Warning");
+
+        Files.writeString(v2, rulesV2("Notice"));
+        assertThat(severity(store)).isEqualTo("Warning");
+        store.persistV2(RUN, rulesV2("Info"));
+        assertThat(severity(store)).as("persistV2 evicts").isEqualTo("Info");
+
+        Files.writeString(v2, rulesV2("Reject"));
+        store.shutdown();
+        assertThat(severity(store)).as("shutdown clears").isEqualTo("Reject");
+
+        store.delete(RUN);
+        store.persist(RUN, report("SDTMIG"));
+        Files.writeString(v2, rulesV2("Error"));
+        assertThat(severity(store)).as("delete evicts (a run re-created under its id)")
+                .isEqualTo("Error");
+
+        ReportStore expiring = newStore(dir, Duration.ofMillis(1));
+        assertThat(severity(expiring)).isEqualTo("Error");
+        Files.writeString(v2, rulesV2("Warning"));
+        Thread.sleep(20);
+        assertThat(severity(expiring)).as("an expired projection is re-read").isEqualTo("Warning");
+    }
+
+
     @Test
     void theRunRecordScanReadsOnlyRunRecords(@TempDir Path dir) throws IOException
     {

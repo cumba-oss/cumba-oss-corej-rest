@@ -110,7 +110,8 @@ public class MetaController
     @Operation(summary = "Valid values for the run form",
             description = "The selectable rule PACKAGES (short names, each with the CDISC Library "
                     + "standards it declares), the Define-XML version list, and the declarable "
-                    + "CDISC Library metadata products (R4 — optional, ordered, metadata only). "
+                    + "CDISC Library metadata products (R4 — optional, ordered, metadata only), and "
+                    + "the CT packages the server's metadata store holds (the run's 'ctPackages'). "
                     + "Plan 2 (R1/R5): a run names packages, not a standard + version, so the "
                     + "former standards / families / defaultFamily fields are gone.")
     public RunOptions runOptions()
@@ -129,7 +130,40 @@ public class MetaController
                     problem.describe() + "." + CacheSeedInitializer.storeFormatRemedy(problem,
                             properties.getCacheSeed().isEnabled()));
         }
-        return runOptions(catalogue.keys());
+        Path store = MetadataStoreLocation.resolveConfiguredFile(
+                net.cumba.corej.rest.run.StudyValidationCheckRunner.configuredRunStore(properties));
+        return runOptions(catalogue.keys(), heldCtPackages(store, MetadataStore::open));
+    }
+
+
+    /**
+     * The CT packages the store the runs read holds ({@link MetadataStore#heldCtPackageIds()}:
+     * {@code PRESENT}, sorted) — the run form's CT Packages offer
+     * ({@code PLAN-feature-rest-report-surface} RS1, call C4).
+     *
+     * @param aStore
+     *            the store file the runs read, or {@code null} when none is configured or the
+     *            configured file is missing
+     * @param aOpener
+     *            opens it
+     * @return the held ids, sorted; empty without a store, or when it cannot be opened (a
+     *         store-format problem is the {@code run-options} 503, raised before this is asked)
+     */
+    static List<String> heldCtPackages(@Nullable Path aStore, StoreOpener aOpener)
+    {
+        if (aStore == null)
+        {
+            return List.of();
+        }
+        try (MetadataStore opened = aOpener.open(aStore))
+        {
+            return opened.heldCtPackageIds();
+        }
+        catch (IOException e)
+        {
+            LOG.warn("Metadata store {} could not be read for its CT packages", aStore, e);
+            return List.of();
+        }
     }
 
 
@@ -227,9 +261,9 @@ public class MetaController
 
 
     /**
-     * The assembly half of {@link #runOptions()}, with the catalogue's keys supplied explicitly.
-     * The product list is offered in the {@code -mp} spelling the CLI documents
-     * ({@code <group>/<product>}, e.g. {@code adam/adamig-1-3}).
+     * The assembly half of {@link #runOptions()}, with the catalogue's keys and the store's held CT
+     * packages supplied explicitly. The product list is offered in the {@code -mp} spelling the CLI
+     * documents ({@code <group>/<product>}, e.g. {@code adam/adamig-1-3}).
      *
      * <p>
      * ⭐ <b>Plan 2 Phase 7 / R4 — the keys come from {@link MetadataProductCatalogue}, never from
@@ -251,9 +285,10 @@ public class MetaController
      * configured. This seam lets the test pin the assembly against a fixed key set.
      * </p>
      */
-    RunOptions runOptions(Set<String> catalogueKeys)
+    RunOptions runOptions(Set<String> catalogueKeys, List<String> ctPackages)
     {
-        return new RunOptions(packages(), DEFINE_VERSIONS, productOptions(catalogueKeys));
+        return new RunOptions(packages(), DEFINE_VERSIONS, productOptions(catalogueKeys),
+                ctPackages);
     }
 
 
@@ -540,7 +575,10 @@ public class MetaController
     public record RunOptions(@Schema(
             description = "Selectable rule packages, sorted by short name") List<PackageOption> packages,
             @Schema(description = "Define-XML version options") List<String> defineVersions,
-            @Schema(description = "Declarable CDISC Library metadata products, as <group>/<product>") List<String> metadataProducts)
+            @Schema(description = "Declarable CDISC Library metadata products, as <group>/<product>") List<String> metadataProducts,
+            @Schema(description = "Controlled-terminology package ids the metadata store the runs "
+                    + "read holds, sorted - the values a run may name in 'ctPackages'; empty "
+                    + "when no store is configured") List<String> ctPackages)
     {
 
         /** Null-safe canonicalisation of the components. */
@@ -549,6 +587,7 @@ public class MetaController
             packages = packages == null ? List.of() : List.copyOf(packages);
             defineVersions = defineVersions == null ? List.of() : List.copyOf(defineVersions);
             metadataProducts = metadataProducts == null ? List.of() : List.copyOf(metadataProducts);
+            ctPackages = ctPackages == null ? List.of() : List.copyOf(ctPackages);
         }
     }
 

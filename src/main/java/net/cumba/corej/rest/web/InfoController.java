@@ -58,7 +58,7 @@ public class InfoController
      */
     static final List<String> CAPABILITIES = List.of("collectedDates.monthNames",
             "collectedDates.layouts", "collectedDates.unknownTokens", "datasetDomains",
-            "cdashScenarios");
+            "cdashScenarios", "ctPackages");
 
     /**
      * Service identity + version + capabilities. Used as a liveness probe and an OpenAPI smoke

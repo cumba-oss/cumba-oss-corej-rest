@@ -1,15 +1,22 @@
 package net.cumba.corej.rest.run;
 
 import java.io.IOException;
+import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import net.cumba.cdisc.metadata.store.MetadataStore;
+import net.cumba.cdisc.metadata.store.MetadataStoreLocation;
+import net.cumba.cdisc.metadata.store.Presence;
 import net.cumba.corej.core.exec.RuleExecutionStatus;
 import net.cumba.corej.core.expr.eval.CollectedDateTokens;
 import net.cumba.corej.core.metadata.ConfiguredProductCatalogue;
 import net.cumba.corej.core.report.LibraryValidator;
+import net.cumba.corej.core.run.CtPresence;
 import net.cumba.corej.core.run.ProgressListener;
 import net.cumba.corej.core.run.StudyValidationParams;
 import net.cumba.corej.core.run.StudyValidationResult;
@@ -20,6 +27,8 @@ import net.cumba.datatable.io.FileInfo;
 import net.cumba.datatable.manager.IDataTableManager;
 import net.cumba.datatable.manager.local.LocalDataTableManager;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,6 +41,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class StudyValidationCheckRunner implements CheckRunner
 {
+
+    private static final Logger LOG = LoggerFactory.getLogger(StudyValidationCheckRunner.class);
 
     private final net.cumba.corej.rest.session.SessionRegistry sessions;
 
@@ -107,7 +118,7 @@ public class StudyValidationCheckRunner implements CheckRunner
         }
         // Absolutised for the same reason CacheSeedInitializer absolutises its seed target: the
         // engine resolves the path against its own working directory, not the config file's.
-        return java.nio.file.Path.of(configured).toAbsolutePath().toString();
+        return Path.of(configured).toAbsolutePath().toString();
     }
 
 
@@ -261,6 +272,10 @@ public class StudyValidationCheckRunner implements CheckRunner
         // the packages' declared standards supply the products (R7); the file-only shape
         // was already rejected above (V4).
         resolveRequestedMetadataProducts(req, aMetadataStore);
+        // PLAN-feature-rest-report-surface RS1 (C3): an explicit CT list the store the run reads
+        // cannot serve is a request error too - a 400 here, before the 201
+        requireHeldCtPackages(req.ctPackages(),
+                MetadataStoreLocation.resolveConfiguredFile(aMetadataStore), MetadataStore::open);
         requireSessionFile(session, req.defineXmlFilename(), "defineXmlFilename");
         for (String name : req.rulesFilenames())
         {
@@ -274,6 +289,109 @@ public class StudyValidationCheckRunner implements CheckRunner
                 requireSessionFile(session, name, "referenceDataFilenames");
                 requireLibraryFormat(name, libraryFormats);
             }
+        }
+    }
+
+    /**
+     * How {@link #requireHeldCtPackages} opens a store: {@link MetadataStore#open}, or a test's.
+     */
+    @FunctionalInterface
+    interface StoreOpener
+    {
+
+        /**
+         * Opens the store at {@code aStore}.
+         *
+         * @param aStore
+         *            the store file
+         * @return the opened store
+         * @throws IOException
+         *             when it cannot be opened ({@code StoreFormatException} included)
+         */
+        MetadataStore open(Path aStore) throws IOException;
+    }
+
+    /**
+     * The request check of {@link CheckRunRequest#ctPackages()} ({@code
+     * PLAN-feature-rest-report-surface} RS1, call C3) — <b>deliberately stricter than the
+     * engine</b>, which filters the named ids per consumed CT root and enforces presence only once
+     * a store serves the run.
+     *
+     * <ul>
+     * <li>A blank id, or an id named twice, is a 400 whatever the store (the CLI's {@code -ct}
+     * accepts a repeat; a request repeating one cannot have meant it).</li>
+     * <li>With a store that opens, every id must be {@link Presence#PRESENT}, <em>whatever its
+     * root</em> — an {@code adamct-…} id on an SDTM run included, though the engine would ignore it
+     * — else a 400 naming the field, the id and why: malformed, no CDISC CT release of that date
+     * (the store's published list is non-empty and lacks it), or not held (a seeding gap). The
+     * browser's picker offers only held packages, so it can never name one either.</li>
+     * <li>No store configured, the file missing, or an {@link IOException} opening it: no check —
+     * the engine runs the R2 degraded run (CT rules SKIP) exactly as for a missing store, and the
+     * list is not enforced there. A {@code StoreFormatException} (an {@code IOException}) keeps
+     * today's path: the run fails with the store-format remedy ({@code RunExecutor}).</li>
+     * </ul>
+     *
+     * <p>
+     * The run-time abort stays the authority: a store re-published between this check and the run
+     * (start-up seeding publishes atomically) fails the run with the engine's explicit-source text,
+     * {@code failureKind: INPUT}.
+     * </p>
+     *
+     * @param aIds
+     *            the requested ids, in order
+     * @param aStore
+     *            the store the run reads ({@link MetadataStoreLocation#resolveConfiguredFile} of
+     *            {@link #configuredRunStore}), or {@code null} when none resolves to a file
+     * @param aOpener
+     *            opens {@code aStore}
+     * @throws BadRunRequestException
+     *             on the first id refused, naming it
+     */
+    static void requireHeldCtPackages(List<String> aIds, @Nullable Path aStore, StoreOpener aOpener)
+    {
+        Set<String> seen = new HashSet<>();
+        for (String id : aIds)
+        {
+            if (id.isBlank())
+            {
+                throw new BadRunRequestException("'ctPackages' must not contain a blank id");
+            }
+            if (!seen.add(id))
+            {
+                throw new BadRunRequestException("'ctPackages' names '" + id + "' twice");
+            }
+        }
+        if (aIds.isEmpty() || aStore == null)
+        {
+            return;
+        }
+        try (MetadataStore store = aOpener.open(aStore))
+        {
+            List<String> published = store.publishedCtPackages();
+            for (String id : aIds)
+            {
+                Presence presence = store.presence(id);
+                if (presence == Presence.MALFORMED)
+                {
+                    throw new BadRunRequestException("'ctPackages': '" + id + "' "
+                            + CtPresence.MALFORMED_ID + " (expected <family>ct-<yyyy-mm-dd>)");
+                }
+                if (presence == Presence.ABSENT)
+                {
+                    throw new BadRunRequestException("'ctPackages': '" + id
+                            + "' is not held by this server's metadata store - "
+                            + (!published.isEmpty() && !published.contains(id)
+                                    ? CtPresence.UNKNOWN_RELEASE
+                                    : "re-seeding the store with it would supply it")
+                            + "; GET /api/meta/run-options lists the packages it holds");
+                }
+            }
+        }
+        catch (IOException e)
+        {
+            // C3: unopenable (a StoreFormatException included) - no pre-check; the run degrades,
+            // or fails with the store-format remedy, exactly as without an explicit list
+            LOG.debug("ctPackages not pre-checked: the metadata store {} does not open", aStore, e);
         }
     }
 
@@ -458,6 +576,9 @@ public class StudyValidationCheckRunner implements CheckRunner
                 // P6 (G-511): the study's declared month names, layouts and unknown-part tokens
                 // (CDC-Q4 (b)); null = the house convention
                 .collectedDateTokens(collectedDateTokens(req))
+                // RS1 (C1): the explicit CT list, as the CLI's -ct hands it over - non-empty takes
+                // the define's def:Standards and the Trial Summary out of play
+                .controlledTerminologyPackages(req.ctPackages())
                 // F2: the deployment's explicitly named store (configuredRunStore) travels on the
                 // params channel — the factory's top tier, above CDISC_METADATA_STORE. The seed
                 // target and the run's store are the same file by construction; seeding one and

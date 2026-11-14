@@ -42,6 +42,15 @@ import org.jspecify.annotations.Nullable;
  * a 400 naming the key ({@code StudyValidationCheckRunner}). A {@code null} inside either list is
  * refused by this record's constructor, a 400 like a {@code null} in any other list field.
  * </p>
+ *
+ * <p>
+ * {@code ctPackages} ({@code PLAN-feature-rest-report-surface} RS1, calls C1 – C3) is the CLI's
+ * {@code -ct}: handed to the engine as given
+ * ({@code StudyValidationParams.Builder.controlledTerminologyPackages}), which then treats it as it
+ * treats {@code -ct}. The request check before it is deliberately <b>stricter</b> than the engine
+ * ({@code StudyValidationCheckRunner.requireHeldCtPackages}): a blank or repeated id is a 400, and
+ * with a store that opens every id must be held, whatever its root.
+ * </p>
  */
 @Schema(description = "Parameters for a check run over a session's staged files")
 public record CheckRunRequest(@Schema(description = "TIG use case (optional)") String useCase,
@@ -103,7 +112,14 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
                 + "declared twice with two scenarios, or a declaration without '=' or ':' or with "
                 + "a blank part, is rejected with 400; a scenario the run's CDASHIG lacks, a domain "
                 + "other than the dataset's, or a run that binds no CDASHIG fails the run. Empty "
-                + "or absent declares none.") List<String> cdashScenarios){
+                + "or absent declares none.") List<String> cdashScenarios,
+        @Schema(description = "Controlled-terminology package ids (e.g. sdtmct-2024-03-29), in "
+                + "order - the CLI's -ct. When non-empty the run uses exactly these and the "
+                + "define's def:Standards and the Trial Summary are out of play; empty or absent "
+                + "keeps that default. Every id must be held by the server's metadata store (GET "
+                + "/api/meta/run-options lists them): with a store configured, an id it does not "
+                + "hold - whatever its standard - a blank id or an id named twice is rejected "
+                + "with 400, a check stricter than the CLI's.") List<String> ctPackages){
 
     public CheckRunRequest
     {
@@ -117,6 +133,61 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
         rulesPackages = rulesPackages == null ? List.of() : List.copyOf(rulesPackages);
         datasetDomains = datasetDomains == null ? List.of() : List.copyOf(datasetDomains);
         cdashScenarios = cdashScenarios == null ? List.of() : List.copyOf(cdashScenarios);
+        ctPackages = ctPackages == null ? List.of() : List.copyOf(ctPackages);
+    }
+
+
+    /**
+     * The request without an explicit controlled-terminology selection
+     * ({@code PLAN-feature-rest-report-surface} RS1: {@code ctPackages} empty, the define's
+     * {@code def:Standards}, else the Trial Summary's). Keeps the positional callers of the sixteen
+     * fields working.
+     *
+     * @param useCase
+     *            the run's use case (one code; blank = none)
+     * @param defineXmlFilename
+     *            an uploaded define.xml to use as the metadata overlay
+     * @param referenceDataFilenames
+     *            uploaded files to load as reference libraries
+     * @param defineVersion
+     *            explicit Define-XML version
+     * @param includeRules
+     *            rule-id include filter
+     * @param excludeRules
+     *            rule-id exclude filter
+     * @param rulesFilenames
+     *            uploaded rule-package files
+     * @param datasetFilter
+     *            dataset/domain restriction
+     * @param ruleThreads
+     *            rule worker threads per dataset
+     * @param maxErrorsPerRule
+     *            findings materialised per rule, or {@code null} for the service default
+     * @param metadataProducts
+     *            the ordered CDISC Library products consulted for metadata
+     * @param severityThreshold
+     *            the weakest check level evaluated, or {@code null} for Warning
+     * @param rulesPackages
+     *            the rule packages to run
+     * @param collectedDates
+     *            the declared collected-date convention, or {@code null} for the house convention
+     * @param datasetDomains
+     *            the dataset domain declarations ({@code NAME=DOMAIN}), as given
+     * @param cdashScenarios
+     *            the CDASHIG scenario declarations ({@code NAME=DOMAIN:SCENARIO}), as given
+     */
+    public CheckRunRequest(String useCase, String defineXmlFilename,
+            List<String> referenceDataFilenames, String defineVersion, List<String> includeRules,
+            List<String> excludeRules, List<String> rulesFilenames, List<String> datasetFilter,
+            Integer ruleThreads, @Nullable Integer maxErrorsPerRule, List<String> metadataProducts,
+            net.cumba.datatable.report.@Nullable Severity severityThreshold,
+            List<String> rulesPackages, @Nullable CollectedDateDeclaration collectedDates,
+            List<String> datasetDomains, List<String> cdashScenarios)
+    {
+        this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
+                excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
+                metadataProducts, severityThreshold, rulesPackages, collectedDates, datasetDomains,
+                cdashScenarios, List.of());
     }
 
 
@@ -164,7 +235,7 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
                 metadataProducts, severityThreshold, rulesPackages, collectedDates, List.of(),
-                List.of());
+                List.of(), List.of());
     }
 
 
@@ -209,7 +280,8 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
     {
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, maxErrorsPerRule,
-                metadataProducts, severityThreshold, rulesPackages, null, List.of(), List.of());
+                metadataProducts, severityThreshold, rulesPackages, null, List.of(), List.of(),
+                List.of());
     }
 
 
@@ -243,6 +315,6 @@ public record CheckRunRequest(@Schema(description = "TIG use case (optional)") S
     {
         this(useCase, defineXmlFilename, referenceDataFilenames, defineVersion, includeRules,
                 excludeRules, rulesFilenames, datasetFilter, ruleThreads, null, List.of(), null,
-                List.of(), null, List.of(), List.of());
+                List.of(), null, List.of(), List.of(), List.of());
     }
 }

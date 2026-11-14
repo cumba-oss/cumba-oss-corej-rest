@@ -236,12 +236,13 @@ public class RunExecutor
 
     /**
      * The failure text a caller reads: the exception's message, plus this surface's remedy when the
-     * engine's CT abort names a field REST does not have ({@link #CT_HATCH_REMEDY}), or when the
-     * cause is an old-format metadata store (PLAN-define-ct-evaluation T1-10 m1 — the engine's
-     * message is neutral; the surface that knows what its operator can do appends it). The remedy
-     * depends on whether seeding is already on: review round 1 (REST L1) found the previous text
-     * prescribed {@code refresh=true}, which an old-format store never needs, and prescribed
-     * enabling seeding to a deployment that already had it enabled and failing.
+     * engine's CT abort names the CT Packages field ({@link #CT_HATCH_REMEDY}: this service's
+     * spelling of it, {@code ctPackages}), or when the cause is an old-format metadata store
+     * (PLAN-define-ct-evaluation T1-10 m1 — the engine's message is neutral; the surface that knows
+     * what its operator can do appends it). The remedy depends on whether seeding is already on:
+     * review round 1 (REST L1) found the previous text prescribed {@code refresh=true}, which an
+     * old-format store never needs, and prescribed enabling seeding to a deployment that already
+     * had it enabled and failing.
      */
     public static String failureMessage(Exception aFailure, boolean aSeedingEnabled)
     {
@@ -265,25 +266,24 @@ public class RunExecutor
 
     /**
      * PLAN-ct-packages-default-and-ts-source CQ10 (a), owner 2026-10-05: the engine's DEFINE- and
-     * TS-source CT aborts name the data browser's {@code CT Packages} field, which a REST run (and
-     * the web SPA) does not have — every REST run is blank, so it takes the define's CT, else the
-     * Trial Summary's. This surface's own remedy: the operator re-seeds the server's store, or the
-     * run is started from a surface that has the field.
+     * TS-source CT aborts name the data browser's {@code CT Packages} field; this surface appends
+     * its own spelling of it. Since PLAN-feature-rest-report-surface RS1 (call C6) the run request
+     * HAS that field ({@code ctPackages}, the web form's CT Packages), so the remedy names it and
+     * keeps the re-seed advice where seeding can supply the package.
      */
-    static final String CT_HATCH_REMEDY = " This service has no CT Packages field: re-seed the"
-            + " server's metadata store with that package (start-up seeding), or run the study"
-            + " from the data browser or the command line (-ct <id>), where an explicit CT"
-            + " selection takes the define's declaration and the Trial Summary out of play.";
+    static final String CT_HATCH_REMEDY = " On this service: name the package(s) in the run"
+            + " request's 'ctPackages' (the web form's CT Packages; GET /api/meta/run-options lists"
+            + " what this server's store holds), or re-seed the server's metadata store with that"
+            + " package (start-up seeding).";
 
     /**
      * {@link #CT_HATCH_REMEDY} without the re-seed advice, for the engine's abort on a package no
      * CDISC CT release carries ({@code CtPresence.UNKNOWN_RELEASE}) or on a malformed id ({@code
      * CtPresence.MALFORMED_ID}): seeding cannot supply either.
      */
-    static final String CT_HATCH_REMEDY_NO_SEEDING = " This service has no CT Packages field:"
-            + " run the study from the data browser or the command line (-ct <id>), where an"
-            + " explicit CT selection takes the define's declaration and the Trial Summary out of"
-            + " play.";
+    static final String CT_HATCH_REMEDY_NO_SEEDING = " On this service: name the package(s) in"
+            + " the run request's 'ctPackages' (the web form's CT Packages; GET"
+            + " /api/meta/run-options lists what this server's store holds).";
 
     /**
      * Append a terminating throwable's rendered stack trace to the run log, one entry per line.

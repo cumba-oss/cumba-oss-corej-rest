@@ -43,15 +43,17 @@ class InfoControllerTest
 
     /**
      * {@code PLAN-feature-remote-collected-date-convention} CDC-T14 (CDC-D1): the endpoint states
-     * the five request keys a client asks for, in the wire contract's order — the names are
-     * permanent, a client matches them literally.
+     * the request keys a client asks for, in the wire contract's order — the names are permanent, a
+     * client matches them literally. {@code ctPackages} is the sixth
+     * ({@code PLAN-feature-rest-report-surface} RS1c, call C10: the CLI's {@code --remote -ct}
+     * forwards it only to a server stating it).
      */
     @Test
-    void infoStatesTheFiveCapabilities()
+    void infoStatesTheSixCapabilities()
     {
         assertThat(new InfoController().info().capabilities()).containsExactly(
                 "collectedDates.monthNames", "collectedDates.layouts",
-                "collectedDates.unknownTokens", "datasetDomains", "cdashScenarios");
+                "collectedDates.unknownTokens", "datasetDomains", "cdashScenarios", "ctPackages");
     }
 
 

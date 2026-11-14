@@ -1,5 +1,6 @@
 package net.cumba.corej.rest.web;
 
+import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -182,15 +183,66 @@ class OpenApiDocTest
 
     /**
      * CDC-D1: {@code GET /api/info} serves the {@code capabilities} list on the wire under that
-     * name, the five keys in their order — what the CLI's {@code --remote} probe reads.
+     * name, the six keys in their order — what the CLI's {@code --remote} probe reads
+     * ({@code ctPackages}: {@code PLAN-feature-rest-report-surface} RS1c).
      */
     @Test
     void infoServesTheCapabilities() throws Exception
     {
         mvc.perform(get("/api/info")).andExpect(status().isOk())
-                .andExpect(jsonPath("$.capabilities").value(org.hamcrest.Matchers.contains(
-                        "collectedDates.monthNames", "collectedDates.layouts",
-                        "collectedDates.unknownTokens", "datasetDomains", "cdashScenarios")));
+                .andExpect(jsonPath("$.capabilities")
+                        .value(org.hamcrest.Matchers.contains("collectedDates.monthNames",
+                                "collectedDates.layouts", "collectedDates.unknownTokens",
+                                "datasetDomains", "cdashScenarios", "ctPackages")));
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS2 (C5): {@code RuleReportRow} publishes the v2
+     * rule metadata — {@code pmdaRuleId}, the declared {@code severity}, {@code relrecKey} — beside
+     * its six v1 keys, the contract both web SPAs' {@code openapi.snapshot.json} carry.
+     */
+    @Test
+    void ruleReportRowPublishesTheV2RuleMetadata() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.components.schemas.RuleReportRow.properties.*", hasSize(9)))
+                .andExpect(jsonPath("$.components.schemas.RuleReportRow.properties.pmdaRuleId.type")
+                        .value("string"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.RuleReportRow.properties.severity.description")
+                                .value(org.hamcrest.Matchers.containsString("DECLARED")))
+                .andExpect(jsonPath("$.components.schemas.RuleReportRow.properties.relrecKey.type")
+                        .value("string"));
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS1 (C1, C4): {@code ctPackages} is published on the
+     * run request (a string array whose description states the stricter request check) and on
+     * {@code RunOptions} (the store's held packages) — the contract both web SPAs'
+     * {@code openapi.snapshot.json} carry.
+     */
+    @Test
+    void ctPackagesIsPublishedOnTheRunRequestAndOnTheRunOptions() throws Exception
+    {
+        mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
+                .andExpect(
+                        jsonPath("$.components.schemas.CheckRunRequest.properties.ctPackages.type")
+                                .value("array"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.ctPackages.items.type")
+                                .value("string"))
+                .andExpect(jsonPath(
+                        "$.components.schemas.CheckRunRequest.properties.ctPackages.description")
+                                .value(org.hamcrest.Matchers.allOf(
+                                        org.hamcrest.Matchers.containsString("the CLI's -ct"),
+                                        org.hamcrest.Matchers.containsString("stricter"))))
+                .andExpect(jsonPath("$.components.schemas.RunOptions.properties.ctPackages.type")
+                        .value("array"))
+                .andExpect(
+                        jsonPath("$.components.schemas.RunOptions.properties.ctPackages.items.type")
+                                .value("string"));
     }
 
 

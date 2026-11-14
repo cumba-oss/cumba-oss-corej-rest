@@ -237,6 +237,81 @@ class ReportStoreTest
     }
 
 
+    /** A v2 document whose only content is the given {@code Rules_Report} rows. */
+    private static String v2Rules(String rows)
+    {
+        return "{\"Report_Version\":\"2.0\",\"Findings\":[],\"Rules_Report\":[" + rows + "]}";
+    }
+
+
+    /**
+     * {@code PLAN-feature-rest-report-surface} RS2: with a v2 document the rows carry its rule
+     * metadata — the PMDA ids ({@code ""} kept as written), the DECLARED severity and the RELREC
+     * key — and the v1 fields come from the v2 row too; a row without the keys (a rule the run did
+     * not load: the engine omits them, RM7) yields {@code null}.
+     */
+    @Test
+    void rulesCarryTheV2RuleMetadata(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = newStore(dir, 8, Duration.ofMinutes(30));
+        store.persist("run-1", sampleReport(0));
+        store.persistV2("run-1",
+                v2Rules("{\"core_id\":\"CORE-000252\",\"version\":\"2\","
+                        + "\"cdisc_rule_id\":\"SD1\",\"fda_rule_id\":\"FD1\",\"message\":\"m\","
+                        + "\"status\":\"SOME_ISSUES\",\"pmda_rule_id\":\"SD0001, SD0002\","
+                        + "\"severity\":\"Error\",\"relrec_key\":\"STUDYID, USUBJID, RELID\"},"
+                        + "{\"core_id\":\"CORE-000253\",\"version\":\"1\",\"status\":\"SUCCESS\","
+                        + "\"pmda_rule_id\":\"\",\"severity\":\"Warning\"},"
+                        + "{\"core_id\":\"CORE-ORPHAN\",\"status\":\"SKIPPED\"}"));
+
+        assertThat(store.rules("run-1")).containsExactly(
+                new RuleReportRow("CORE-000252", "2", "SD1", "FD1", "m", "SOME_ISSUES",
+                        "SD0001, SD0002", "Error", "STUDYID, USUBJID, RELID"),
+                new RuleReportRow("CORE-000253", "1", null, null, null, "SUCCESS", "", "Warning",
+                        null),
+                new RuleReportRow("CORE-ORPHAN", null, null, null, null, "SKIPPED", null, null,
+                        null));
+    }
+
+
+    /**
+     * RS2: a run persisted without a v2 document reads the v1 {@code Rules_Report}, the three
+     * fields {@code null}; a v2 document written before the engine carried them (the realistic
+     * legacy) yields {@code null} for them as well.
+     */
+    @Test
+    void rulesWithoutV2MetadataYieldNulls(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = newStore(dir, 8, Duration.ofMinutes(30));
+        store.persist("v1-only", sampleReport(0));
+        assertThat(store.rules("v1-only")).containsExactly(new RuleReportRow("CORE-000001", "1",
+                "CD1", "", "bad", "SOME_ISSUES", null, null, null));
+
+        store.persist("legacy", sampleReport(0));
+        store.persistV2("legacy", v2Rules(
+                "{\"core_id\":\"CORE-000001\",\"version\":\"1\"," + "\"status\":\"SUCCESS\"}"));
+        assertThat(store.rules("legacy")).singleElement().satisfies(r ->
+        {
+            assertThat(r.coreId()).isEqualTo("CORE-000001");
+            assertThat(r.pmdaRuleId()).isNull();
+            assertThat(r.severity()).isNull();
+            assertThat(r.relrecKey()).isNull();
+        });
+    }
+
+
+    /** RS2: a corrupt v2 document is an error, never a silent fallback to the v1 rows. */
+    @Test
+    void rulesOverACorruptV2DocumentFail(@TempDir Path dir) throws IOException
+    {
+        ReportStore store = newStore(dir, 8, Duration.ofMinutes(30));
+        store.persist("run-1", sampleReport(0));
+        store.persistV2("run-1", "{\"Rules_Report\":[");
+        assertThatThrownBy(() -> store.rules("run-1")).isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Corrupt v2 report file");
+    }
+
+
     /**
      * PLAN-report-conformance-fields P13 / R4: the nine formerly JSON-only keys reach the REST
      * projection, each asserted with its OWN distinct value — the seven dictionary versions are

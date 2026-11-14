@@ -34,6 +34,12 @@
 #  runs:
 #    # Concurrently-executing check runs across ALL sessions; the rest queue.
 #    max-parallel: 2
+#  cors:
+#    # The web SPA at an origin of its own (its nginx image's API_BASE_URL) calling this
+#    # service directly: its origin, exactly (several: a list). Empty registers no CORS at
+#    # all. The web container's /api fallback needs the SPA origin here too.
+#    allowed-origins:
+#      - https://corej.example.com
 
 # Production hardening: the API documentation endpoints are on by default.
 #springdoc:

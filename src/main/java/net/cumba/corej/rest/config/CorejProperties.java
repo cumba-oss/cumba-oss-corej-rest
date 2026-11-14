@@ -1,6 +1,7 @@
 package net.cumba.corej.rest.config;
 
 import java.time.Duration;
+import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
@@ -25,6 +26,8 @@ public class CorejProperties
     private final CacheSeed cacheSeed = new CacheSeed();
 
     private final Brand brand = new Brand();
+
+    private final Cors cors = new Cors();
 
     public Sessions getSessions()
     {
@@ -65,6 +68,12 @@ public class CorejProperties
     public Brand getBrand()
     {
         return brand;
+    }
+
+
+    public Cors getCors()
+    {
+        return cors;
     }
 
     /** Validation-engine defaults applied to runs unless the request overrides them. */
@@ -520,6 +529,35 @@ public class CorejProperties
         public void setDirectory(@Nullable String aDirectory)
         {
             directory = aDirectory;
+        }
+    }
+
+
+    /**
+     * {@code corej.cors.*}: the split deployment's CORS allow-list
+     * ({@code PLAN-feature-rest-report-surface} RS4) — the web SPA at an origin of its own calling
+     * this service directly (its nginx image's {@code API_BASE_URL}). Read by {@link CorsConfig}.
+     */
+    public static class Cors
+    {
+
+        /**
+         * The SPA origins allowed to call {@code /api/**} cross-origin: exact origins
+         * ({@code https://host[:port]}), no patterns, never {@code *}. Empty — the default, every
+         * same-origin shape — registers no CORS handling at all.
+         */
+        private List<String> allowedOrigins = List.of();
+
+        /** An immutable copy: exact origins, in the configured order. */
+        public List<String> getAllowedOrigins()
+        {
+            return List.copyOf(allowedOrigins);
+        }
+
+
+        public void setAllowedOrigins(List<String> aAllowedOrigins)
+        {
+            allowedOrigins = List.copyOf(aAllowedOrigins);
         }
     }
 }

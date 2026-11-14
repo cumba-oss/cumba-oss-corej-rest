@@ -231,6 +231,244 @@ class StudyValidationCheckRunnerTest
     }
 
     // ------------------------------------------------------------------
+    // ctPackages (PLAN-feature-rest-report-surface RS1, calls C1 - C3)
+    // ------------------------------------------------------------------
+
+
+    /** A request naming {@code ctPackages} (and the standard rule packages). */
+    private static CheckRunRequest withCtPackages(List<String> ids)
+    {
+        return new CheckRunRequest(null, null, null, null, null, null, null, null, null, null,
+                List.of(), null, RULE_PACKAGES, null, List.of(), List.of(), ids);
+    }
+
+
+    /**
+     * A store holding {@code sdtmct-2024-03-29} and {@code adamct-2024-03-29}, publishing those
+     * plus {@code sdtmct-2025-03-28} (a CDISC release it lacks — a seeding gap).
+     */
+    private static Path ctStore(Path dir) throws java.io.IOException
+    {
+        Path file = dir.resolve("ct-store.zip");
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2024-03-29", List.of()))
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "adamct-2024-03-29", List.of()))
+                .publishedCtPackages(
+                        List.of("sdtmct-2024-03-29", "adamct-2024-03-29", "sdtmct-2025-03-28"))
+                .productCatalogue(List.of()).write(file);
+        return file;
+    }
+
+
+    /** C1: the list reaches the engine exactly as given, order kept — the CLI's {@code -ct}. */
+    @Test
+    void buildParams_handsTheCtPackagesToTheEngineInOrder()
+    {
+        StudyValidationParams p = StudyValidationCheckRunner.buildParams(
+                run(withCtPackages(List.of("sdtmct-2024-03-29", "adamct-2024-03-29"))), session);
+        assertThat(p.controlledTerminologyPackages()).containsExactly("sdtmct-2024-03-29",
+                "adamct-2024-03-29");
+        assertThat(StudyValidationCheckRunner.buildParams(run(withCtPackages(null)), session)
+                .controlledTerminologyPackages()).as("absent = empty = today's default").isEmpty();
+    }
+
+
+    /**
+     * C2 / C3: a blank id or an id named twice is a 400 whatever the store — before the store is
+     * even opened.
+     */
+    @Test
+    void ctPackages_blankOrRepeatedIdIs400WithoutOpeningTheStore()
+    {
+        StudyValidationCheckRunner.StoreOpener never = store ->
+        {
+            throw new AssertionError("the store must not be opened for a syntax refusal");
+        };
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .requireHeldCtPackages(List.of("sdtmct-2024-03-29", " "), Path.of("s.zip"), never))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'ctPackages'").hasMessageContaining("blank");
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireHeldCtPackages(
+                List.of("sdtmct-2024-03-29", "sdtmct-2024-03-29"), null, never))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'ctPackages' names 'sdtmct-2024-03-29' twice");
+        // ... and through validate(): the request's own path
+        assertThatThrownBy(() -> StudyValidationCheckRunner.validate(
+                withCtPackages(List.of("sdtmct-2024-03-29", "sdtmct-2024-03-29")), session))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'ctPackages'");
+    }
+
+
+    /**
+     * C3: with a store that opens every id must be held — malformed, no CDISC CT release of that
+     * date, and not held (a seeding gap) are three distinct 400s naming the field and the id; an id
+     * of a root the run does not consume ({@code adamct-…} on an SDTM run) is checked as well,
+     * deliberately stricter than the engine's per-root filter.
+     */
+    @Test
+    void ctPackages_everyIdMustBeHeldByAStoreThatOpens(@TempDir Path dir) throws Exception
+    {
+        Path store = ctStore(dir);
+        StudyValidationCheckRunner.StoreOpener open = net.cumba.cdisc.metadata.store.MetadataStore::open;
+
+        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(
+                List.of("adamct-2024-03-29", "sdtmct-2024-03-29"), store, open))
+                        .as("held ids, any root, any order").doesNotThrowAnyException();
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .requireHeldCtPackages(List.of("sdtmct-2024-03-29", "sdtmct-Draft"), store, open))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'ctPackages': 'sdtmct-Draft' "
+                                + net.cumba.corej.core.run.CtPresence.MALFORMED_ID);
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .requireHeldCtPackages(List.of("sdtmct-2024-03-30"), store, open))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'sdtmct-2024-03-30' is not held")
+                        .hasMessageContaining(net.cumba.corej.core.run.CtPresence.UNKNOWN_RELEASE)
+                        .hasMessageNotContaining("re-seed");
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .requireHeldCtPackages(List.of("sdtmct-2025-03-28"), store, open))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'sdtmct-2025-03-28' is not held")
+                        .hasMessageContaining("re-seeding")
+                        .hasMessageContaining("GET /api/meta/run-options").hasMessageNotContaining(
+                                net.cumba.corej.core.run.CtPresence.UNKNOWN_RELEASE);
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .requireHeldCtPackages(List.of("sendct-2024-03-29"), store, open))
+                        .as("an id of a root an SDTM run does not consume is still checked")
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'sendct-2024-03-29' is not held");
+
+        // ... through validate(), against the deployment's named store (the run's store tier)
+        assertThatThrownBy(() -> StudyValidationCheckRunner
+                .validate(withCtPackages(List.of("sdtmct-2025-03-28")), session, store.toString()))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'ctPackages'");
+        assertThatCode(() -> StudyValidationCheckRunner
+                .validate(withCtPackages(List.of("sdtmct-2024-03-29")), session, store.toString()))
+                        .doesNotThrowAnyException();
+    }
+
+
+    /**
+     * C3: no store configured or the file missing, or a store that does not open (an
+     * {@code IOException}, a {@code StoreFormatException} included): no pre-check — the engine runs
+     * degraded (or fails with the store-format remedy) exactly as without an explicit list.
+     */
+    @Test
+    void ctPackages_noStoreOrAnUnopenableStoreIsNotPreChecked(@TempDir Path dir)
+    {
+        List<String> unheld = List.of("sdtmct-1999-01-01", "sdtmct-Draft");
+        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld, null, store ->
+        {
+            throw new AssertionError("no store to open");
+        })).doesNotThrowAnyException();
+        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld,
+                dir.resolve("s.zip"), store ->
+                {
+                    throw new java.io.IOException("unreadable");
+                })).doesNotThrowAnyException();
+        assertThatCode(() -> StudyValidationCheckRunner.requireHeldCtPackages(unheld,
+                dir.resolve("s.zip"), store ->
+                {
+                    throw new net.cumba.cdisc.metadata.store.StoreFormatException(store, 4, 5);
+                })).doesNotThrowAnyException();
+        // a named store file that does not exist resolves to no store at all
+        assertThatCode(() -> StudyValidationCheckRunner.validate(withCtPackages(unheld), session,
+                dir.resolve("missing.zip").toString())).doesNotThrowAnyException();
+    }
+
+
+    /**
+     * RS1 end to end, a REAL run through a runner whose deployment names the store: the define
+     * declares {@code sdtmct-2024-09-27}, which the store does not hold. Blank {@code ctPackages} ⇒
+     * the engine's D3 abort naming the define's package (the control); {@code ctPackages} =
+     * {@code [sdtmct-2025-03-28]}, which it holds ⇒ the run uses it, the define out of play, and
+     * {@code /conformance} (the persisted v1 document through {@code ReportStore}) reports it as
+     * the run's CT version.
+     */
+    @Test
+    void run_anExplicitCtListWinsOverTheDefinesDeclaration(@TempDir Path dir) throws Exception
+    {
+        Path storeFile = dir.resolve("run-store.zip");
+        net.cumba.cdisc.metadata.store.StoredVariable usubjid = net.cumba.cdisc.metadata.store.StoredVariable
+                .builder().name("USUBJID").ordinal("1").core("Req").simpleDatatype("Char").build();
+        net.cumba.cdisc.metadata.store.StoredProduct ig = net.cumba.cdisc.metadata.store.StoredProduct
+                .builder().key("standards/sdtmig/3-4").version("3-4")
+                .classes(List.of(new net.cumba.cdisc.metadata.store.StoredClass("SpecialPurpose",
+                        null, "1", List.of(),
+                        List.of(new net.cumba.cdisc.metadata.store.StoredDataset("DM",
+                                "Demographics", "1", null, List.of(usubjid), null, null)),
+                        null, List.of(), List.of(), List.of())))
+                .build();
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter().addProduct(ig)
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2025-03-28",
+                        List.of(new net.cumba.cdisc.metadata.store.StoredCodelist("NY", "C66742",
+                                "No Yes Response", null, null, null, Boolean.FALSE,
+                                List.of(new net.cumba.cdisc.metadata.store.StoredTerm("N", "C49487",
+                                        "No", null, null))))))
+                .publishedCtPackages(List.of("sdtmct-2025-03-28"))
+                .productCatalogue(List.of("standards/sdtmig/3-4")).write(storeFile);
+        net.cumba.corej.rest.config.CorejProperties props = new net.cumba.corej.rest.config.CorejProperties();
+        props.getCacheSeed().setEnabled(false);
+        props.getCacheSeed().setTargetStore(storeFile.toString());
+        StudyValidationCheckRunner storeRunner = new StudyValidationCheckRunner(sessions, props,
+                debugCapture);
+
+        Session real = sessions.create();
+        sessions.addFile(real.id(), "dm.csv", bytes("STUDYID,USUBJID\nS1,S1-001\n"));
+        sessions.addFile(real.id(), "rules.json", bytes("""
+                {"rules": {"u1": {"id": "u1", "Core": {"Id": "CORE-REST-CT"},
+                  "Check": {"expression": "not empty(USUBJID)"}}}}
+                """));
+        sessions.addFile(real.id(), "define.xml", bytes("""
+                <?xml version="1.0" encoding="UTF-8"?>
+                <ODM xmlns:def="http://www.cdisc.org/ns/def/v2.1" ODMVersion="1.3.2"
+                     FileType="Snapshot" FileOID="DEF.CT" CreationDateTime="2026-01-01T00:00:00">
+                  <Study OID="S1">
+                    <MetaDataVersion OID="MDV.1" Name="CT" DefineVersion="2.1.0">
+                      <def:Standards>
+                        <def:Standard OID="STD.1" Name="CDISC/NCI" Type="CT" PublishingSet="SDTM"
+                                      Version="2024-09-27" Status="Final"/>
+                      </def:Standards>
+                    </MetaDataVersion>
+                  </Study>
+                </ODM>
+                """));
+        java.util.function.Function<List<String>, CheckRunRequest> request = cts -> new CheckRunRequest(
+                null, "define.xml", null, null, null, null, List.of("rules.json"), null, 1, null,
+                List.of("standards/sdtmig/3-4"), null, List.of(), null, List.of(), List.of(), cts);
+
+        // CONTROL: blank -> the define's package is in play, and the store lacks it (D3)
+        assertThatThrownBy(() -> storeRunner
+                .run(new CheckRun("run-ct-blank", real.id(), request.apply(List.of()))))
+                        .isInstanceOf(net.cumba.corej.core.run.StudyValidationException.class)
+                        .hasMessageContaining("sdtmct-2024-09-27");
+
+        CheckRunRequest explicit = request.apply(List.of("sdtmct-2025-03-28"));
+        StudyValidationCheckRunner.validate(explicit, real,
+                StudyValidationCheckRunner.configuredRunStore(props));
+        net.cumba.corej.core.run.StudyValidationResult result = storeRunner
+                .run(new CheckRun("run-ct", real.id(), explicit));
+        assertThat(result.sections().conformanceDetails().get("CT_Version"))
+                .isEqualTo("sdtmct-2025-03-28");
+        String runId = "run-ct-" + UUID.randomUUID();
+        try
+        {
+            reportStore.persist(runId, new com.fasterxml.jackson.databind.ObjectMapper()
+                    .writeValueAsString(result.sections().toExportDocument()));
+            assertThat(reportStore.conformance(runId).ctVersion()).isEqualTo("sdtmct-2025-03-28");
+        }
+        finally
+        {
+            reportStore.delete(runId);
+        }
+    }
+
+    // ------------------------------------------------------------------
     // metadataProducts: validate-first (F2) + catalogue-branch resolution (F3b)
     // ------------------------------------------------------------------
 
