@@ -29,7 +29,7 @@
             ${project.basedir} is the module's own directory in every context, so
             EVERY pom in this repo declares this property relative to its own depth:
             root = ${project.basedir}, depth 1 = ${project.basedir}/.., depth 2 =
-            ${project.basedir}/../.. . See plans/PLAN-repo-root-anchor.md in the
+            ${project.basedir}/../.. . See plans/done/PLAN-repo-root-anchor.md in the
             databrowser-meta repo; check_repo_root_anchor.py enforces it.
         -->
         <repo.root.dir>${project.basedir}</repo.root.dir>
@@ -135,7 +135,7 @@
             cumba-corej-rest, cumba-corej-cli, cumba-oss-corej-cli and the cumba data browser
             all pin too — so no distributable bundle can acquire the unredistributable CORE
             rule family by accident, and all five answer identically for the same study. Owner
-            ruling 2026-09-11 — databrowser-meta/plans/PLAN-bundle-rule-corpus-clients.md §D1.
+            ruling 2026-09-11 — databrowser-meta/plans/done/PLAN-bundle-rule-corpus-clients.md §D1.
 
             ⚠ The corpus is NOT on the classpath and is NOT a Maven artifact: the engine
             discovers packages through the directory's packages.json. Bump tag, version and
@@ -2773,7 +2773,7 @@
                 build_distribution.sh asserts MAX_DRAFT_PKGS=0 over the data browser's STAGED
                 PLATFORM ARCHIVES, and that assertion is a deliberate BLOCKER: it stops the
                 distribution build until cumba-oss-corej-rules cuts a DRAFT-free tag
-                (databrowser-meta/plans/PLAN-unship-draft-rules.md, Phase 3, the owner's tag to
+                (databrowser-meta/plans/done/PLAN-unship-draft-rules.md, Phase 3, the owner's tag to
                 cut). This assertion has a different subject — what the PINNED RELEASE ASSET
                 actually contains — and v0.3.1, the tag pinned above and by the data browser,
                 still ships all 15 DRAFT packages. The DRAFT-free corpus exists only in the

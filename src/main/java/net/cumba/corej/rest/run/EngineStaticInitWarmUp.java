@@ -29,8 +29,8 @@ import org.springframework.stereotype.Component;
  *
  * <p>
  * ⚑ A second entry — {@code net.cumba.corej.core.gen.RuleGenerator}, loaded by name through
- * {@link Class#forName} — was removed by {@code plans/PLAN-remove-rule-generator.md}. It had been
- * vestigial since Fix #366 deleted its one log site, and it was warming a class that no longer
+ * {@link Class#forName} — was removed by {@code plans/done/PLAN-remove-rule-generator.md}. It had
+ * been vestigial since Fix #366 deleted its one log site, and it was warming a class that no longer
  * exists under that name. ⚠ Because it was referenced as a <b>string</b>, nothing in the build
  * would have reported the breakage: it compiles green and throws {@link ClassNotFoundException} at
  * runtime.

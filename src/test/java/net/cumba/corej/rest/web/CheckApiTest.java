@@ -1302,7 +1302,7 @@ class CheckApiTest
         {
             // ⚑ Any engine logger name works here — this fixture tests the System.Logger -> JUL ->
             // slf4j -> Logback bridge, not the class. It used to name the deleted
-            // gen.DatasetRuleResolver (plans/PLAN-remove-rule-generator.md).
+            // gen.DatasetRuleResolver (plans/done/PLAN-remove-rule-generator.md).
             System.getLogger("net.cumba.corej.core.RulePackageLoader").log(System.Logger.Level.INFO,
                     "Loaded {0} rule(s) from {1}", 7, marker);
             System.getLogger("net.cumba.corej.core.run.StudyValidationService").log(

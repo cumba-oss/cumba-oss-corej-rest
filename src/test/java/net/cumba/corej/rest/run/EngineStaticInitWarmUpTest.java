@@ -22,8 +22,9 @@ import org.springframework.test.context.DynamicPropertySource;
  * <p>
  * ⚑ A second assertion here loaded {@code net.cumba.corej.core.gen.RuleGenerator} by name and
  * pinned that the warm-up had initialised it. It was removed with the warm-up's own
- * {@code RuleGenerator} leg by {@code plans/PLAN-remove-rule-generator.md}. ⚠ It referenced the
- * class as a <b>string literal</b>, so it would have compiled green and failed only at run time.
+ * {@code RuleGenerator} leg by {@code plans/done/PLAN-remove-rule-generator.md}. ⚠ It referenced
+ * the class as a <b>string literal</b>, so it would have compiled green and failed only at run
+ * time.
  * </p>
  */
 @SpringBootTest
