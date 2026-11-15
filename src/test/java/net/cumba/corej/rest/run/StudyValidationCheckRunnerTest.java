@@ -429,12 +429,12 @@ class StudyValidationCheckRunnerTest
 
 
     /**
-     * Final review R1 L6: {@code MetadataStore.open} throws a {@link RuntimeException}, not only an
-     * {@code IOException}, for a store whose parts all match the manifest's hashes but one of which
-     * does not bind ({@code ct/codelists.json} as {@code {}}). The request check used to let it
-     * escape (a 500), where the run's own reading, {@code MetadataProductCatalogue.open}, takes the
-     * store as unopenable; the check now does the same: no CT pre-check, and the tokens resolve
-     * against the empty catalogue (a full key passes, a short token is the 400 the run would give).
+     * Final review R1 L6 / CL-F1 LOW-1: a store whose parts all match the manifest's hashes but one
+     * of which does not bind ({@code ct/codelists.json} as {@code {}}) threw a NullPointerException
+     * out of {@code MetadataStore.open}: a 500 here, a failed run elsewhere. The store now raises
+     * it as an {@code IOException} naming the store, so the request check reads it as unopenable as
+     * the run does: no CT pre-check, and the tokens resolve against the empty catalogue (a full key
+     * passes, a short token is the 400 the run would give).
      */
     @Test
     void storeBackedChecks_aStoreThatThrowsAtOpenIsReadAsUnopenable(@TempDir Path dir)
@@ -448,8 +448,9 @@ class StudyValidationCheckRunnerTest
                 .productCatalogue(List.of("standards/sdtmig/3-4")).write(good);
         Path bad = withPart(good, dir.resolve("bad.zip"), "ct/codelists.json", "{}");
         StudyValidationCheckRunner.StoreOpener open = net.cumba.cdisc.metadata.store.MetadataStore::open;
-        // the premise: the open throws an unchecked exception, not an IOException
-        assertThatThrownBy(() -> open.open(bad)).isInstanceOf(RuntimeException.class);
+        // the premise: the store refuses the open as an IOException naming the unbound part
+        assertThatThrownBy(() -> open.open(bad)).isInstanceOf(java.io.IOException.class)
+                .hasMessageContaining("a part does not bind");
 
         assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(
                 List.of("standards/sdtmig/3-4"), List.of("sdtmct-1999-01-01"), bad, open))
