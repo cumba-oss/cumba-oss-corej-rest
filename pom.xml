@@ -3,14 +3,7 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <!--
-        ============================================================
-        Template parent pom for a multi-module Java project.
-        Replace each `<<-FOO->>` token below with project-specific
-        values (or run ./setup.sh once); the rest is reusable
-        scaffolding.
-        ============================================================
-    -->
+    <!-- cumba-oss-corej-rest: the Spring Boot REST API over the coreJ CDISC conformance engine. -->
     <groupId>net.cumba</groupId>
     <artifactId>cumba-oss-corej-rest</artifactId>
     <packaging>jar</packaging>
@@ -1485,8 +1478,8 @@
         entry. Without this, license-maven-plugin emits a "No license
         information available" warning for each in-house module,
         because the warning fires before licensesConfigFile overrides
-        are applied. URL is rewritten to a local placeholder by
-        licenseUrlReplacements (see build section below).
+        are applied. This pom configures no licenseUrlReplacements,
+        so the URL is reported as written.
     -->
     <licenses>
         <license>
@@ -1984,10 +1977,8 @@
                     overrides go in src/license/licensesConfig.xml;
                     the directory is created on demand.
 
-                    The source project also wired up <licenseUrlReplacements>
-                    here to rewrite well-known remote license URLs to local
-                    copies under src/license/licenses/ — not included in
-                    this template; add as needed.
+                    No <licenseUrlReplacements> are configured: licence URLs
+                    are reported as the dependencies declare them.
                 -->
                 <plugin>
                     <groupId>org.codehaus.mojo</groupId>
