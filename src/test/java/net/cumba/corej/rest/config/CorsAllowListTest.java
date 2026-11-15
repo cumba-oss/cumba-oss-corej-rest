@@ -99,6 +99,8 @@ class CorsAllowListTest
         malformed.put("https://spa.example.com//", "a path");
         malformed.put("https://spa.example.com?x=1", "a query");
         malformed.put("https://spa.example.com#top", "a fragment");
+        malformed.put("http://my_host:port", "no host");
+        malformed.put("http://us_er@my_host:8080", "user information");
         for (Map.Entry<String, String> bad : malformed.entrySet())
         {
             props.getCors().setAllowedOrigins(List.of(SPA, bad.getKey()));
@@ -108,9 +110,12 @@ class CorsAllowListTest
                     .hasMessageContaining(bad.getValue());
         }
         // CONTROL: the exact shapes start - a port, plain http (a local split test), the single
-        // trailing slash Spring trims, an IPv6 literal
-        props.getCors().setAllowedOrigins(List.of(SPA, "https://spa.example.com:8443",
-                "http://localhost:5173", "https://spa.example.com/", "https://[2001:db8::1]:8443"));
+        // trailing slash Spring trims, an IPv6 literal, a host name with an underscore (final
+        // review R1 L3: java.net.URI answers no host for it, a browser sends it as the Origin)
+        props.getCors()
+                .setAllowedOrigins(List.of(SPA, "https://spa.example.com:8443",
+                        "http://localhost:5173", "https://spa.example.com/",
+                        "https://[2001:db8::1]:8443", "http://my_host:8080", "https://my_host"));
         assertThat(new CorsConfig().corsFilter(props).isEnabled()).isTrue();
         props.getCors().setAllowedOrigins(List.of());
         assertThat(new CorsConfig().corsFilter(props).isEnabled())

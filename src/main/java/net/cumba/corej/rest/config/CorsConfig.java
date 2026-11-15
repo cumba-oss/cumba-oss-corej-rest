@@ -3,6 +3,7 @@ package net.cumba.corej.rest.config;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.List;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -43,6 +44,13 @@ public class CorsConfig
 
     /** The request headers a cross-origin caller may send. */
     static final List<String> ALLOWED_HEADERS = List.of("Content-Type", "Accept");
+
+    /**
+     * A registry-based authority taken as {@code host[:port]}: unreserved host characters (the
+     * underscore among them) and an optional numeric port.
+     */
+    private static final Pattern REGISTRY_HOST_PORT = Pattern
+            .compile("[A-Za-z0-9._~-]+(?::[0-9]{1,5})?");
 
     /**
      * The CORS filter over {@code /api/**}, registered only when {@code corej.cors.allowed-origins}
@@ -123,7 +131,18 @@ public class CorsConfig
         }
         if (uri.getHost() == null)
         {
-            return "no host";
+            // final review R1 L3: a host name with an underscore (my_host, a container name) is no
+            // server-based authority to java.net.URI, which then answers no host; a browser sends
+            // it as the Origin all the same, so such an authority is taken as host[:port] here
+            String authority = uri.getRawAuthority();
+            if (authority != null && authority.indexOf('@') >= 0)
+            {
+                return "user information";
+            }
+            if (authority == null || !REGISTRY_HOST_PORT.matcher(authority).matches())
+            {
+                return "no host";
+            }
         }
         if (uri.getRawUserInfo() != null)
         {

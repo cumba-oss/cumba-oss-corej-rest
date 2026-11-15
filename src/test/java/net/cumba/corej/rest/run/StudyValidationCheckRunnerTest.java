@@ -429,6 +429,84 @@ class StudyValidationCheckRunnerTest
 
 
     /**
+     * Final review R1 L6: {@code MetadataStore.open} throws a {@link RuntimeException}, not only an
+     * {@code IOException}, for a store whose parts all match the manifest's hashes but one of which
+     * does not bind ({@code ct/codelists.json} as {@code {}}). The request check used to let it
+     * escape (a 500), where the run's own reading, {@code MetadataProductCatalogue.open}, takes the
+     * store as unopenable; the check now does the same: no CT pre-check, and the tokens resolve
+     * against the empty catalogue (a full key passes, a short token is the 400 the run would give).
+     */
+    @Test
+    void storeBackedChecks_aStoreThatThrowsAtOpenIsReadAsUnopenable(@TempDir Path dir)
+        throws Exception
+    {
+        Path good = dir.resolve("good.zip");
+        new net.cumba.cdisc.metadata.store.MetadataStoreWriter()
+                .addCtPackage(new net.cumba.cdisc.metadata.store.StoredCtPackage(
+                        "sdtmct-2024-03-29", List.of()))
+                .publishedCtPackages(List.of("sdtmct-2024-03-29"))
+                .productCatalogue(List.of("standards/sdtmig/3-4")).write(good);
+        Path bad = withPart(good, dir.resolve("bad.zip"), "ct/codelists.json", "{}");
+        StudyValidationCheckRunner.StoreOpener open = net.cumba.cdisc.metadata.store.MetadataStore::open;
+        // the premise: the open throws an unchecked exception, not an IOException
+        assertThatThrownBy(() -> open.open(bad)).isInstanceOf(RuntimeException.class);
+
+        assertThatCode(() -> StudyValidationCheckRunner.requireStoreBackedFields(
+                List.of("standards/sdtmig/3-4"), List.of("sdtmct-1999-01-01"), bad, open))
+                        .as("no CT pre-check, a full key resolves").doesNotThrowAnyException();
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of("3-4"),
+                List.of(), bad, open)).isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("3-4");
+        // CONTROL: the untouched store opens and is checked
+        assertThatThrownBy(() -> StudyValidationCheckRunner.requireStoreBackedFields(List.of(),
+                List.of("sdtmct-1999-01-01"), good, open))
+                        .isInstanceOf(BadRunRequestException.class)
+                        .hasMessageContaining("'sdtmct-1999-01-01'");
+    }
+
+
+    /**
+     * A copy of the store {@code aStore} at {@code aCopy} with the part {@code aPart} replaced by
+     * {@code aContent} and the manifest's hash of it updated, so the store's integrity checks pass.
+     */
+    private static Path withPart(Path aStore, Path aCopy, String aPart, String aContent)
+        throws Exception
+    {
+        java.util.Map<String, byte[]> entries = new java.util.LinkedHashMap<>();
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(aStore.toFile()))
+        {
+            for (java.util.zip.ZipEntry e : java.util.Collections.list(zip.entries()))
+            {
+                try (java.io.InputStream in = zip.getInputStream(e))
+                {
+                    entries.put(e.getName(), in.readAllBytes());
+                }
+            }
+        }
+        byte[] content = aContent.getBytes(StandardCharsets.UTF_8);
+        entries.put(aPart, content);
+        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        com.fasterxml.jackson.databind.node.ObjectNode manifest = (com.fasterxml.jackson.databind.node.ObjectNode) mapper
+                .readTree(entries.get("manifest.json"));
+        ((com.fasterxml.jackson.databind.node.ObjectNode) manifest.get("partHashes")).put(aPart,
+                java.util.HexFormat.of().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256").digest(content)));
+        entries.put("manifest.json", mapper.writeValueAsBytes(manifest));
+        try (java.util.zip.ZipOutputStream out = new java.util.zip.ZipOutputStream(
+                java.nio.file.Files.newOutputStream(aCopy)))
+        {
+            for (java.util.Map.Entry<String, byte[]> e : entries.entrySet())
+            {
+                out.putNextEntry(new java.util.zip.ZipEntry(e.getKey()));
+                out.write(e.getValue());
+                out.closeEntry();
+            }
+        }
+        return aCopy;
+    }
+
+
+    /**
      * RS1 end to end, a REAL run through a runner whose deployment names the store: the define
      * declares {@code sdtmct-2024-09-27}, which the store does not hold. Blank {@code ctPackages} ⇒
      * the engine's D3 abort naming the define's package (the control); {@code ctPackages} =

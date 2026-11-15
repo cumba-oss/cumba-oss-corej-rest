@@ -332,12 +332,14 @@ public class StudyValidationCheckRunner implements CheckRunner
      * — else a 400 naming the field, the id and why: malformed, no CDISC CT release of that date
      * (the store's published list is non-empty and lacks it), or not held (a seeding gap). The
      * browser's picker offers only held packages, so it can never name one either.</li>
-     * <li>No store configured, the file missing, or an {@link IOException} opening it: no CT check
-     * — the engine runs the R2 degraded run (CT rules SKIP) exactly as for a missing store, and the
-     * list is not enforced there. A {@code StoreFormatException} (an {@code IOException}) keeps
-     * today's path: the run fails with the store-format remedy ({@code RunExecutor}). The tokens
-     * then resolve against {@link MetadataProductCatalogue#open}'s own reading of the failure — the
-     * one path that opens a second time.</li>
+     * <li>No store configured, the file missing, or an {@link IOException} or a
+     * {@link RuntimeException} opening it (as {@link MetadataProductCatalogue#open} reads one): no
+     * CT check — the engine runs the R2 degraded run (CT rules SKIP) exactly as for a missing
+     * store, and the list is not enforced there. A {@code StoreFormatException} (an
+     * {@code IOException}) keeps today's path: the run fails with the store-format remedy
+     * ({@code RunExecutor}). The tokens then resolve against
+     * {@link MetadataProductCatalogue#open}'s own reading of the failure — the one path that opens
+     * a second time.</li>
      * </ul>
      *
      * <p>
@@ -382,7 +384,26 @@ public class StudyValidationCheckRunner implements CheckRunner
         {
             return;
         }
-        try (MetadataStore store = aOpener.open(aStore))
+        MetadataStore store;
+        try
+        {
+            store = aOpener.open(aStore);
+        }
+        catch (IOException | RuntimeException e)
+        {
+            // C3: unopenable (a StoreFormatException included) - no CT pre-check; the run
+            // degrades, or fails with the store-format remedy, exactly as without an explicit list.
+            // A RuntimeException too (final review R1 L6): a store whose hash-checked part does
+            // not bind throws one, and MetadataProductCatalogue.open - the run's own reading -
+            // takes it as unopenable, so this check does as well instead of answering a 500
+            LOG.debug("ctPackages not pre-checked: the metadata store {} does not open", aStore, e);
+            if (!aTokens.isEmpty())
+            {
+                resolveTokens(aTokens, MetadataProductCatalogue.open(aStore));
+            }
+            return;
+        }
+        try (store)
         {
             if (!aTokens.isEmpty())
             {
@@ -390,16 +411,6 @@ public class StudyValidationCheckRunner implements CheckRunner
                         MetadataProductCatalogue.of(new LinkedHashSet<>(store.productCatalogue())));
             }
             requireHeld(aIds, store);
-        }
-        catch (IOException e)
-        {
-            // C3: unopenable (a StoreFormatException included) - no CT pre-check; the run
-            // degrades, or fails with the store-format remedy, exactly as without an explicit list
-            LOG.debug("ctPackages not pre-checked: the metadata store {} does not open", aStore, e);
-            if (!aTokens.isEmpty())
-            {
-                resolveTokens(aTokens, MetadataProductCatalogue.open(aStore));
-            }
         }
     }
 
