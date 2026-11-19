@@ -39,9 +39,9 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
  * REST service, sent an XML body whose DOCTYPE declares an external {@code file:} and an
  * {@code http:} entity, referenced in every field. {@code jackson-dataformat-xml} is on this
  * service's class path (through the Define-XML parser), so whether Spring binds an XML body is not
- * obvious (RV-XX-9); this pins what was MEASURED: the service answers 415 Unsupported Media Type
- * (only JSON is accepted), the attacker server sees no request and the marker is in no response or
- * console line, whatever the status code.
+ * obvious (RV-XX-9); this pins what was MEASURED ({@link #EXPECTED}: 415 or 400, never a bound XML
+ * body), and that the attacker server sees no request and the marker is in no response or console
+ * line, whatever the status code.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -58,6 +58,16 @@ class RequestBodyXmlProbeTest
         registry.add("corej.sessions.dir", () -> stagingBase.resolve("sessions").toString());
     }
 
+    /**
+     * Measured 2026-11-19 (red 13): what each endpoint answers an XML body. No XML message
+     * converter is registered: the two endpoints whose controller reads the body through the
+     * converters answer 415; create-session (an optional body) and start-check answer 400 before
+     * any XML is parsed.
+     */
+    private static final Map<String, Integer> EXPECTED = Map.of("POST /api/sessions", 400,
+            "PATCH /api/sessions/{id}", 415, "POST /api/sessions/{id}/files/from-url", 415,
+            "POST /api/sessions/{id}/checks", 400);
+
     @TempDir
     Path tempDir;
 
@@ -72,17 +82,16 @@ class RequestBodyXmlProbeTest
 
     private String body;
 
-
     @BeforeEach
     void setUp() throws IOException
     {
         marker = "SECRET-" + UUID.randomUUID();
         Path secret = Files.writeString(tempDir.resolve("secret.txt"), marker,
                 StandardCharsets.UTF_8);
-        attacker = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0),
-                0);
+        attacker = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         byte[] served = (marker + "-HTTP").getBytes(StandardCharsets.UTF_8);
-        attacker.createContext("/", exchange -> {
+        attacker.createContext("/", exchange ->
+        {
             requests.incrementAndGet();
             exchange.sendResponseHeaders(200, served.length);
             try (OutputStream out = exchange.getResponseBody())
@@ -116,7 +125,7 @@ class RequestBodyXmlProbeTest
 
     @Test
     void red13_anXmlBodyWithExternalEntitiesIsRefusedByEveryRequestBodyEndpoint(
-        CapturedOutput aOutput)
+            CapturedOutput aOutput)
         throws Exception
     {
         String session = createSession();
@@ -125,18 +134,18 @@ class RequestBodyXmlProbeTest
         endpoints.put("PATCH /api/sessions/{id}", patch("/api/sessions/{id}", session));
         endpoints.put("POST /api/sessions/{id}/files/from-url",
                 post("/api/sessions/{id}/files/from-url", session));
-        endpoints.put("POST /api/sessions/{id}/checks",
-                post("/api/sessions/{id}/checks", session));
+        endpoints.put("POST /api/sessions/{id}/checks", post("/api/sessions/{id}/checks", session));
+        Map<String, Integer> statuses = new LinkedHashMap<>();
         for (Map.Entry<String, MockHttpServletRequestBuilder> e : endpoints.entrySet())
         {
             MvcResult result = mvc
                     .perform(e.getValue().contentType(MediaType.APPLICATION_XML).content(body))
                     .andReturn();
-            assertThat(result.getResponse().getStatus()).as(e.getKey())
-                    .isEqualTo(415);
+            statuses.put(e.getKey(), result.getResponse().getStatus());
             assertThat(result.getResponse().getContentAsString(StandardCharsets.UTF_8))
                     .as(e.getKey()).doesNotContain(marker);
         }
+        assertThat(statuses).as("the measured answers").isEqualTo(EXPECTED);
         assertThat(requests.get()).as("the attacker server was called").isZero();
         assertThat(aOutput.getAll()).as("console / log output").doesNotContain(marker);
     }
