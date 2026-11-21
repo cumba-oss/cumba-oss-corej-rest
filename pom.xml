@@ -50,12 +50,11 @@
         <!--
             Minimum line coverage (a ratio, not a percentage) enforced by the
             jacoco-maven-plugin check execution (see <pluginManagement> below).
-            This single-module repo's own floor: the measured line ratio minus
-            0.02, truncated to two decimals (test-strength programme, TS-Q1);
-            never lowered. Never pass -Djacoco.line.coverage on the command
-            line: it clobbers the floor with whatever the caller typed.
+            This single-module repo's own floor, by the floor rule (see the
+            pitest.*.target comment below). Never pass -Djacoco.line.coverage on
+            the command line: it clobbers the floor with whatever the caller typed.
         -->
-        <jacoco.line.coverage>0.92</jacoco.line.coverage>
+        <jacoco.line.coverage>0.84</jacoco.line.coverage>
 
         <!-- failOnWarning is bound to a property so a CLI -D can flip it during lint sweeps -->
         <maven.compiler.failOnWarning>true</maven.compiler.failOnWarning>
@@ -326,18 +325,22 @@
             intentional per-module overrides into a false uniform
             gate. Set the per-module .target instead.
 
-            The pitest.*.target values below are this single-module repo's own
-            floors (test-strength programme, TS-Q1 / TS-Q3): the cold KILLED-only
-            measurement minus 2 points, truncated; never lowered, re-seated from a
-            cold run after every kill wave.
+            Floors (build-gates.md, "The floor rule", owner 2026-11-17): each of the four floors
+            (the three pitest.*.target below and jacoco.line.coverage above) is
+            min(90, measured - 10 points, truncated), the JaCoCo line floor as a ratio. Pitest
+            mutation is measured on the KILLED-only rate (pitest scores TIMED_OUT and RUN_ERROR as
+            kills), test strength and line coverage from the repo's final cold Pitest run, JaCoCo
+            from a full gate run. A re-measurement moves a floor both ways; the goal stays every
+            mutant KILLED, the floor is CI's safety net. An OSS twin pair carries equal floors, the
+            lower proposal of the two. Measured figures live in the gate evidence, never in this pom.
         -->
         <pitest.mutation.threshold>0</pitest.mutation.threshold>
         <pitest.coverage.threshold>0</pitest.coverage.threshold>
         <pitest.test.strength.threshold>0</pitest.test.strength.threshold>
 
-        <pitest.mutation.target>96</pitest.mutation.target>
-        <pitest.coverage.target>92</pitest.coverage.target>
-        <pitest.test.strength.target>96</pitest.test.strength.target>
+        <pitest.mutation.target>86</pitest.mutation.target>
+        <pitest.coverage.target>84</pitest.coverage.target>
+        <pitest.test.strength.target>87</pitest.test.strength.target>
 
         <pitest.failOnError>false</pitest.failOnError>
 
