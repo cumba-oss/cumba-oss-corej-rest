@@ -327,6 +327,32 @@ class V2FindingsTest
     }
 
 
+    /**
+     * {@code PLAN-feature-finding-merge-function-partners} P3 (FP-D8, F11): a version 2.2 report
+     * whose merge carries a function stage — a KEYED part with {@code function}, {@code selects},
+     * {@code target} and {@code via}, as the engine writes it ({@code filtered} only when true) —
+     * parses, and its typed findings equal the same report without merge fields: this reader
+     * accepts the {@code merge} key, never descends into it and checks no version, so a 2.2 report
+     * needs no change here.
+     */
+    @Test
+    void aVersion22FunctionPartReportIsAcceptedAndIgnored()
+    {
+        String functionMerge = MERGE.replace("]],\"standard\"", "],[{\"kind\":\"KEYED\","
+                + "\"qualifier\":\"read_value:DM\",\"source\":\"DM\",\"dataset\":\"DM\","
+                + "\"members\":[\"DM\"],\"keys\":[{\"left\":\"USUBJID\",\"right\":\"USUBJID\"}],"
+                + "\"joinType\":\"LEFT\",\"joinAsString\":false,\"keepMissings\":true,"
+                + "\"typeChecked\":true,\"cardinality\":\"MANY_TO_MANY\","
+                + "\"includeUnmatchedDomains\":true,\"primarySupp\":false,"
+                + "\"partnerRecorded\":true,\"function\":\"read_value\",\"selects\":\"RECORD\","
+                + "\"target\":\"COUNTRY\",\"via\":[\"$country\"]}]],\"standard\"");
+        assertThat(functionMerge).contains("read_value:DM").isNotEqualTo(MERGE);
+        List<V2Findings.Finding> plain = V2Findings.parse(mergeDoc("2.0", "", "", ""));
+        assertThat(V2Findings.parse(mergeDoc("2.2", "\"merge\":" + functionMerge + ",",
+                ",\"partners\":[12,\"\",7]", ",\"partners\":[\"\",\"\",\"\"]"))).isEqualTo(plain);
+    }
+
+
     @Test
     void anUnknownFieldBesideTheMergeFieldsIsStillRefused()
     {
