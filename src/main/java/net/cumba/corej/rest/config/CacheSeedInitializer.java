@@ -25,6 +25,7 @@ import net.cumba.cdisc.metadata.store.pickle.PickleSource;
 import net.cumba.cdisc.metadata.store.seed.CdiscLibraryAccess;
 import net.cumba.cdisc.metadata.store.seed.PickleStoreSeeder;
 import net.cumba.cdisc.metadata.store.seed.StoreErrata;
+import net.cumba.cdisc.metadata.store.seed.StoreReferenceLists;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedOptions;
 import net.cumba.cdisc.metadata.store.seed.StoreSeedReport;
 import net.cumba.cdisc.metadata.store.seed.StoreSupplements;
@@ -228,6 +229,9 @@ public class CacheSeedInitializer implements ApplicationRunner
         // exactly what this class promises cannot happen.
         Path target = null;
         String staleErrata = null;
+        // PLAN-feature-store-iso3166-countries LOW-3: the shipped reference lists re-seed a store
+        // the way the errata register does
+        String staleLists = null;
         try
         {
             if (config.isFromApi() && config.getFromDir() != null && !config.getFromDir().isBlank())
@@ -244,7 +248,8 @@ public class CacheSeedInitializer implements ApplicationRunner
                 if (oldFormat == null)
                 {
                     staleErrata = staleErrataOf(target);
-                    if (staleErrata == null)
+                    staleLists = staleReferenceListsOf(target);
+                    if (staleErrata == null && staleLists == null)
                     {
                         LOG.info(
                                 "Metadata store at {} already exists; skipping seeding "
@@ -254,10 +259,20 @@ public class CacheSeedInitializer implements ApplicationRunner
                         publishDefaultIfUnconfigured(target);
                         return;
                     }
-                    LOG.info("Metadata store at {} was corrected under errata register {}, this"
-                            + " build's is {}: re-seeding it (its CT packages are carried and"
-                            + " corrected) so the build's corrections apply", target, staleErrata,
-                            StoreErrata.shippedDigest());
+                    if (staleErrata != null)
+                    {
+                        LOG.info("Metadata store at {} was corrected under errata register {},"
+                                + " this build's is {}: re-seeding it (its CT packages are carried"
+                                + " and corrected) so the build's corrections apply", target,
+                                staleErrata, StoreErrata.shippedDigest());
+                    }
+                    if (staleLists != null)
+                    {
+                        LOG.info(
+                                "Metadata store at {} holds reference lists {}, this build's are"
+                                        + " {}: re-seeding it so the build's reference lists apply",
+                                target, staleLists, StoreReferenceLists.shippedDigest());
+                    }
                 }
                 else if (oldFormat.writtenByNewerBuild())
                 {
@@ -302,26 +317,26 @@ public class CacheSeedInitializer implements ApplicationRunner
                     LOG.warn("corej.cache-seed.from-api needs a CDISC Library API key "
                             + "(CDISC_API_KEY / cdisc.library.api.key); skipping metadata store "
                             + "seeding — configure a key, or seed from pickles instead");
-                    keepStaleStore(target, staleErrata, "no CDISC Library API key");
+                    keepStaleStore(target, staleErrata, staleLists, "no CDISC Library API key");
                     return;
                 }
                 report = seedStaged(new WebApiStoreSeeder(access)::seed, options,
-                        staleErrata != null);
+                        staleErrata != null || staleLists != null);
             }
             else
             {
                 try (PickleSource source = buildSource())
                 {
                     report = seedStaged(new PickleStoreSeeder(source)::seed, options,
-                            staleErrata != null);
+                            staleErrata != null || staleLists != null);
                 }
             }
             if (report == null)
             {
                 // Not published (logged): the existing store, if any, stays and serves.
-                if (staleErrata != null)
+                if (staleErrata != null || staleLists != null)
                 {
-                    keepStaleStore(target, staleErrata, "the seed was not published");
+                    keepStaleStore(target, staleErrata, staleLists, "the seed was not published");
                 }
                 else
                 {
@@ -337,9 +352,9 @@ public class CacheSeedInitializer implements ApplicationRunner
             // the declared IOException and any unchecked failure covers every way seeding can go
             // wrong (unreachable host, malformed archive, unwritable target) without swallowing
             // Errors. Same idiom as the CLI's seedCache.
-            if (target != null && staleErrata != null)
+            if (target != null && (staleErrata != null || staleLists != null))
             {
-                keepStaleStore(target, staleErrata, String.valueOf(e.getMessage()));
+                keepStaleStore(target, staleErrata, staleLists, String.valueOf(e.getMessage()));
             }
             else
             {
@@ -906,6 +921,43 @@ public class CacheSeedInitializer implements ApplicationRunner
 
 
     /**
+     * PLAN-feature-store-iso3166-countries LOW-3 / MED-B: the reference-lists digest the existing
+     * store records when its lists are not this build's ({@link StoreReferenceLists#isCurrent};
+     * {@code "none"} when it records none or an older build dropped the part), else {@code null} —
+     * also for a part a NEWER build wrote (a WARN names its revision; never re-seeded) and when the
+     * store does not open.
+     */
+    static @Nullable String staleReferenceListsOf(Path aTarget)
+    {
+        try (MetadataStore opened = MetadataStore.open(aTarget))
+        {
+            if (StoreReferenceLists.writtenByNewerBuild(opened))
+            {
+                // CL-P56 MED-B: an older service never re-seeds a newer build's lists, or two
+                // builds sharing the store would re-seed it at every start
+                LOG.warn(
+                        "Metadata store at {}: the metadata store's reference lists were written"
+                                + " by a newer build (revision {}); not re-seeding them",
+                        aTarget, opened.referenceLists().revision());
+                return null;
+            }
+            if (StoreReferenceLists.isCurrent(opened))
+            {
+                return null;
+            }
+            String recorded = StoreReferenceLists.recordedDigest(opened);
+            return recorded == null ? "none" : recorded;
+        }
+        catch (IOException | RuntimeException e)
+        {
+            LOG.debug("Metadata store at {} did not open for the reference-lists check", aTarget,
+                    e);
+            return null;
+        }
+    }
+
+
+    /**
      * The errata register the existing store records when it is not this build's
      * ({@link StoreErrata}; {@code "none"} when it records none), else {@code null} — also when the
      * store does not open, which keeps today's disposition (left to the run's refusal).
@@ -930,16 +982,27 @@ public class CacheSeedInitializer implements ApplicationRunner
      * R-N19 N19-M1: a re-seed for this build's errata register did not run or failed. The existing
      * store is kept and still published; the warning names the register it stays on.
      */
-    private static void keepStaleStore(Path aTarget, @Nullable String aStaleErrata, String aWhy)
+    private static void keepStaleStore(Path aTarget, @Nullable String aStaleErrata,
+            @Nullable String aStaleLists, String aWhy)
     {
-        if (aStaleErrata == null)
+        if (aStaleErrata == null && aStaleLists == null)
         {
             return;
         }
-        LOG.warn("Metadata store at {} keeps errata register {}: re-seeding it under this build's"
-                + " register {} did not succeed ({}), so the build's corrections are missing from"
-                + " it until a seed does; the existing store serves as it is", aTarget,
-                aStaleErrata, StoreErrata.shippedDigest(), aWhy);
+        if (aStaleErrata != null)
+        {
+            LOG.warn("Metadata store at {} keeps errata register {}: re-seeding it under this"
+                    + " build's register {} did not succeed ({}), so the build's corrections are"
+                    + " missing from it until a seed does; the existing store serves as it is",
+                    aTarget, aStaleErrata, StoreErrata.shippedDigest(), aWhy);
+        }
+        if (aStaleLists != null)
+        {
+            LOG.warn("Metadata store at {} keeps reference lists {}: re-seeding it with this"
+                    + " build's {} did not succeed ({}), so rules reading them are SKIPPED until a"
+                    + " seed does; the existing store serves as it is", aTarget, aStaleLists,
+                    StoreReferenceLists.shippedDigest(), aWhy);
+        }
         publishDefaultIfUnconfigured(aTarget);
     }
 

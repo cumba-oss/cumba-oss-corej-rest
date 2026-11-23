@@ -290,11 +290,10 @@ class CacheSeedInitializerTest
         Path pkl = pickleDir(root);
         Path folder = codetablesDir(root);
         int newer = CodetableFolderReader.REVISION + 1;
-        // seeded under this build's errata register, so only the codetables are in question
-        MetadataStoreFixtures.populatedWriter().codetables(CodetableFixtures.seeded(newer))
-                .addProvenance(
-                        new StoreProvenance("errata-register", StoreErrata.shippedDigest(), ""))
-                .write(target);
+        // seeded under this build's errata register and reference lists
+        // (PLAN-feature-store-iso3166-countries), so only the codetables are in question
+        CacheSeedInitializerReferenceListsTest.currentStore()
+                .codetables(CodetableFixtures.seeded(newer)).write(target);
         assertEquals(CodetableState.NOT_SEEDED, codetableStateOf(target),
                 "premise: this build does not bind a newer reader's part");
         byte[] before = Files.readAllBytes(target);
