@@ -248,7 +248,7 @@ public class CacheSeedInitializer implements ApplicationRunner
                 if (oldFormat == null)
                 {
                     staleErrata = staleErrataOf(target);
-                    staleLists = staleReferenceListsOf(target);
+                    staleLists = staleReferenceListsOf(target, staleErrata != null);
                     if (staleErrata == null && staleLists == null)
                     {
                         LOG.info(
@@ -924,10 +924,18 @@ public class CacheSeedInitializer implements ApplicationRunner
      * PLAN-feature-store-iso3166-countries LOW-3 / MED-B: the reference-lists digest the existing
      * store records when its lists are not this build's ({@link StoreReferenceLists#isCurrent};
      * {@code "none"} when it records none or an older build dropped the part), else {@code null} —
-     * also for a part a NEWER build wrote (a WARN names its revision; never re-seeded) and when the
-     * store does not open.
+     * also for a part a NEWER build wrote (a WARN names its revision; never re-seeded for the lists
+     * alone) and when the store does not open.
+     *
+     * @param aTarget
+     *            the existing store
+     * @param aErrataReseeds
+     *            whether a stale errata register re-seeds the store anyway: that re-seed replaces a
+     *            newer build's lists, so the WARN says so instead of "not re-seeding them"
+     *            (RV-P56T2 LOW-2)
+     * @return the recorded digest of stale lists, or {@code null}
      */
-    static @Nullable String staleReferenceListsOf(Path aTarget)
+    static @Nullable String staleReferenceListsOf(Path aTarget, boolean aErrataReseeds)
     {
         try (MetadataStore opened = MetadataStore.open(aTarget))
         {
@@ -937,8 +945,12 @@ public class CacheSeedInitializer implements ApplicationRunner
                 // builds sharing the store would re-seed it at every start
                 LOG.warn(
                         "Metadata store at {}: the metadata store's reference lists were written"
-                                + " by a newer build (revision {}); not re-seeding them",
-                        aTarget, opened.referenceLists().revision());
+                                + " by a newer build (revision {}); {}",
+                        aTarget, opened.referenceLists().revision(),
+                        aErrataReseeds
+                                ? "the errata re-seed below replaces them with this build's once"
+                                        + " it is published"
+                                : "not re-seeding them");
                 return null;
             }
             if (StoreReferenceLists.isCurrent(opened))

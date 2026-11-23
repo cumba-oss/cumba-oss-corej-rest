@@ -109,6 +109,37 @@ class CacheSeedInitializerReferenceListsTest
     }
 
 
+    /**
+     * RV-P56T2 LOW-2: a stale errata register still re-seeds the store, and a published re-seed
+     * replaces a newer build's lists with this build's, so the WARN must not say "not re-seeding
+     * them" (the fixture's one-package seed is not published; the wording is the claim here).
+     */
+    @Test
+    void aNewerBuildsPartUnderStaleErrataIsReplacedAndTheWarnSaysSo(@TempDir Path root)
+        throws IOException
+    {
+        Path target = root.resolve("metadata-cache.zip");
+        MetadataStoreFixtures.populatedWriter()
+                .addProvenance(
+                        new StoreProvenance("errata-register", "sha256:" + "0".repeat(64), ""))
+                .write(target);
+        ReferenceListFixtures.replacePart(target,
+                "{\"revision\":2,\"lists\":[]}".getBytes(StandardCharsets.UTF_8));
+        try (LogbackCapture log = new LogbackCapture(CacheSeedInitializer.class,
+                ch.qos.logback.classic.Level.TRACE))
+        {
+            initializer(pickleDir(root), target).run(new DefaultApplicationArguments());
+
+            assertTrue(log.messagesAt(ch.qos.logback.classic.Level.WARN)
+                    .contains("Metadata store at " + target.toAbsolutePath() + ": the metadata"
+                            + " store's reference lists were written by a newer build (revision"
+                            + " 2); the errata re-seed below replaces them with this build's"
+                            + " once it is published"),
+                    () -> log.messagesAt(ch.qos.logback.classic.Level.WARN).toString());
+        }
+    }
+
+
     @Test
     void aCurrentStoreIsLeftAlone(@TempDir Path root) throws IOException
     {
