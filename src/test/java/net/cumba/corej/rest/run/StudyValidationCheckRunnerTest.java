@@ -149,6 +149,56 @@ class StudyValidationCheckRunnerTest
                         .as("the cap really applied").isEqualTo(2L);
     }
 
+
+    /**
+     * {@code PLAN-bugfix-corej-rule-per-domain-copies} MD-6 / MD-7 (phase B4): REST has no code of
+     * its own for a merged rule id - the request's ids reach the engine verbatim and the engine
+     * maps them. A REAL run over an uploaded rules file whose {@code ruleIdMap} merged
+     * {@code CORE-REST-MRG-DM} into {@code CORE-REST-MRG-SURV}: excluding the removed id excludes
+     * the survivor (never refused, never dropped), selecting it runs the survivor, and a rule
+     * nothing was merged into keeps running.
+     */
+    @Test
+    void run_aRemovedRuleIdSelectsOrExcludesItsSurvivor() throws Exception
+    {
+        assertThat(mergedFindings(List.of(), List.of(), "CORE-REST-MRG-SURV"))
+                .as("CONTROL: the survivor flags every DM row").isEqualTo(3L);
+        assertThat(mergedFindings(List.of(), List.of("CORE-REST-MRG-DM"), "CORE-REST-MRG-SURV"))
+                .as("excluding the removed id excludes the survivor").isZero();
+        assertThat(mergedFindings(List.of(), List.of("CORE-REST-MRG-DM"), "CORE-REST-MRG-KEEP"))
+                .as("the run ran: the other rule still fires").isEqualTo(3L);
+        assertThat(mergedFindings(List.of("CORE-REST-MRG-DM"), List.of(), "CORE-REST-MRG-SURV"))
+                .as("selecting the removed id runs the survivor").isEqualTo(3L);
+        assertThat(mergedFindings(List.of("CORE-REST-MRG-DM"), List.of(), "CORE-REST-MRG-KEEP"))
+                .as("and only it").isZero();
+    }
+
+
+    /** The findings of {@code aRule} in a real run of the merged rules file with the filters. */
+    private long mergedFindings(List<String> aInclude, List<String> aExclude, String aRule)
+        throws Exception
+    {
+        Session real = sessions.create();
+        sessions.addFile(real.id(), "dm.csv",
+                bytes("STUDYID,USUBJID\nS1,S1-001\nS1,S1-002\nS1,S1-003\n"));
+        sessions.addFile(real.id(), "rules.json", bytes("""
+                {"rules": {
+                  "s": {"Core": {"Id": "CORE-REST-MRG-SURV"},
+                        "Check": {"expression": "not empty(USUBJID)"}},
+                  "k": {"Core": {"Id": "CORE-REST-MRG-KEEP"},
+                        "Check": {"expression": "not empty(STUDYID)"}}},
+                 "ruleIdMap": {"CORE-REST-MRG-DM": {"survivor": "CORE-REST-MRG-SURV",
+                   "class": "UNION", "scope": {"Domains": {"Include": ["DM"]}}}}}
+                """));
+        CheckRunRequest req = new CheckRunRequest(null, null, null, null, aInclude, aExclude,
+                List.of("rules.json"), null, 1, null, List.of("standards/custom/1-0"), null,
+                List.of());
+        net.cumba.corej.core.run.StudyValidationResult result = runner
+                .run(new CheckRun("run-mrg-" + System.nanoTime(), real.id(), req));
+        return result.sections().issueDetails().stream()
+                .filter(row -> aRule.equals(row.get("core_id"))).count();
+    }
+
     @Autowired
     private RunLogDebugCapture debugCapture;
 
