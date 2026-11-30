@@ -46,6 +46,54 @@ class RunRegistryTest
     }
 
 
+    /**
+     * The build user is root when a file it creates is owned by uid 0 (also under
+     * {@code unshare -r}); a file system without the {@code unix} view has no uid to ask.
+     */
+    private static boolean runsAsRoot(Path aDir) throws IOException
+    {
+        if (!aDir.getFileSystem().supportedFileAttributeViews().contains("unix"))
+        {
+            return false;
+        }
+        Path probe = Files.createTempFile(aDir, "uid", ".probe");
+        try
+        {
+            return ((Number) Files.getAttribute(probe, "unix:uid")).intValue() == 0;
+        }
+        finally
+        {
+            Files.delete(probe);
+        }
+    }
+
+
+    /**
+     * Skips unless the file system stores mode bits: a probe file in {@code aDir}, given
+     * {@code aMode}, reads it back. The skip asks the file system only, never the test's own lock.
+     */
+    private static void assumeModeBitsStored(Path aDir,
+            java.util.Set<java.nio.file.attribute.PosixFilePermission> aMode)
+        throws IOException
+    {
+        Path probe = Files.createTempFile(aDir, "mode", ".probe");
+        try
+        {
+            Files.setPosixFilePermissions(probe, aMode);
+            org.junit.jupiter.api.Assumptions.assumeTrue(
+                    aMode.equals(Files.getPosixFilePermissions(probe)),
+                    "the file system keeps no mode bits (a probe file does not read them back)");
+        }
+        finally
+        {
+            Files.setPosixFilePermissions(probe,
+                    java.util.Set.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                            java.nio.file.attribute.PosixFilePermission.OWNER_WRITE));
+            Files.delete(probe);
+        }
+    }
+
+
     private static RunRegistry registry(ReportStore store)
     {
         return new RunRegistry(store, new CorejProperties());
@@ -294,11 +342,16 @@ class RunRegistryTest
         java.nio.file.attribute.PosixFileAttributeView view = Files.getFileAttributeView(dir,
                 java.nio.file.attribute.PosixFileAttributeView.class);
         org.junit.jupiter.api.Assumptions.assumeTrue(view != null, "no POSIX permissions here");
+        org.junit.jupiter.api.Assumptions.assumeFalse(runsAsRoot(dir),
+                "runs as root, which lists a mode-000 directory; CI runs as uid 1000");
+        assumeModeBitsStored(dir, java.util.Set.of());
         view.setPermissions(java.util.Set.of());
         try
         {
-            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(dir),
-                    "this user lists a mode-000 directory (root): the truncated scan is untestable");
+            assertThat(view.readAttributes().permissions())
+                    .as("the lock took effect (its bits read back as set)").isEmpty();
+            assertThat(Files.isReadable(dir))
+                    .as("a non-root user must be refused a mode-000 directory").isFalse();
             RunRegistry truncated = registry(store);
             truncated.reload();
             assertThat(truncated.isRehydrationComplete()).isFalse();
