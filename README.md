@@ -115,8 +115,8 @@ mvn -B clean install -Drevision=0.4.0-SNAPSHOT \
     -Dpmd.failOnViolation=true -Dspotbugs.failOnError=true
 ```
 
-CI then runs a Pitest mutation pass (`-P Pitest`) on top, and — on Gitea only — Sonar, the Nexus
-deploy and the release.
+CI then runs — on Gitea only — Sonar, the Nexus deploy and the release on top. The Pitest
+mutation pass (`-P Pitest`) runs in no CI; it is a manual run.
 
 ## Building `main`
 
