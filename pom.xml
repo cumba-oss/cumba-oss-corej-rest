@@ -140,15 +140,18 @@
             ⚠⚠ FIVE poms carry these four properties — cumba-databrowser plus the four
             client bundles. Tag and version must agree across all five, or the app and the
             clients validate the same study against different rules. The sha256 values agree
-            within each HOST group: this bundle and its twin fetch from GitHub; the internal
-            bundles fetch the same tag from their own CI server, whose zips differ in bytes
-            (not in content).
+            across all five too, whichever host serves the tag: this bundle and its twin fetch
+            from GitHub, the internal bundles from their own CI server, and the corpus build is
+            reproducible (project.build.outputTimestamp), so v0.8.0 was measured byte-identical
+            on the private CI server's release, the GitHub release and a local build. Up to
+            v0.5.0 the hosts shipped different bytes; if a future tag's zips differ between
+            them, that is a reproducibility regression of the corpus build, not a second pair
+            to pin.
             ⚠ Since 2026-10-18 the twins' GITEA workflow fetches from Gitea too (profile
-            corpus-host-ci-server, active there), and the hashes below are the GITEA assets'
-            of v0.6.0: that tag was released on Gitea only. Re-measure the GitHub assets when
-            the tag is released there; if their bytes differ, a GitHub build fails the hash
-            check until this pair is reconciled (PLAN-oss-twin-corpus-host-activation). check_versions.sh CHECK 4 asserts all of that and that it found
-            five.
+            corpus-host-ci-server, active there), against the same pair
+            (PLAN-oss-twin-corpus-host-activation). check_versions.sh CHECK 4 compares tag,
+            version and both hashes across all five bundles, checks that each names its group's
+            host in corej.rules.server, and that it found five.
         -->
         <dependency.corej-rules.tag>v0.8.0</dependency.corej-rules.tag>
         <dependency.corej-rules.version>0.8.0</dependency.corej-rules.version>
@@ -1391,9 +1394,10 @@
 
             ⭐ ACTIVE in the Gitea workflow since 2026-10-18 (owner: Gitea CI runs always take
             the corpus from the internal Gitea); the GitHub workflow leaves it off. The pinned
-            sha256 values are then the Gitea assets'. A corpus tag released before its zips
-            were made reproducible ships different bytes on the two hosts, so whether one pair
-            serves both hosts is measured per tag (PLAN-oss-twin-corpus-host-activation).
+            sha256 pair is the same on both hosts: the corpus build is reproducible, so a tag's
+            zips are byte-identical wherever it is released (measured for v0.8.0). A tag whose
+            zips differ between the hosts is a reproducibility regression of the corpus build,
+            not a second pair to pin (PLAN-oss-twin-corpus-host-activation).
         -->
         <profile>
             <id>corpus-host-ci-server</id>
