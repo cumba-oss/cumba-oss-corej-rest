@@ -97,14 +97,14 @@
         <dependency.junit.jupiter.version>6.1.3</dependency.junit.jupiter.version>
         <dependency.mockito.version>5.24.0</dependency.mockito.version>
         <dependency.lombock.version>1.18.48</dependency.lombock.version>
-        <dependency.cumba-oss-commons.version>0.8.0-SNAPSHOT</dependency.cumba-oss-commons.version>
-        <dependency.cumba-oss-datatable.version>0.8.0-SNAPSHOT</dependency.cumba-oss-datatable.version>
+        <dependency.cumba-oss-commons.version>0.8.0</dependency.cumba-oss-commons.version>
+        <dependency.cumba-oss-datatable.version>0.8.0</dependency.cumba-oss-datatable.version>
 
         <!--
             The coreJ engine, released from cumba-oss-corej on its own cadence. These are
             EXTERNAL artifacts here - this repository holds only the clients.
         -->
-        <dependency.cumba-oss-corej.version>0.9.0-SNAPSHOT</dependency.cumba-oss-corej.version>
+        <dependency.cumba-oss-corej.version>0.9.0</dependency.cumba-oss-corej.version>
 
         <!-- REST stack -->
         <dependency.spring-boot.version>4.1.1</dependency.spring-boot.version>
@@ -150,8 +150,8 @@
             check until this pair is reconciled (PLAN-oss-twin-corpus-host-activation). check_versions.sh CHECK 4 asserts all of that and that it found
             five.
         -->
-        <dependency.corej-rules.tag>v0.7.0</dependency.corej-rules.tag>
-        <dependency.corej-rules.version>0.7.0</dependency.corej-rules.version>
+        <dependency.corej-rules.tag>v0.8.0</dependency.corej-rules.tag>
+        <dependency.corej-rules.version>0.8.0</dependency.corej-rules.version>
         <!--
             How many rules-draft-*.json the PINNED release ships. Asserted by exact equality in
             verify-corej-rules-staged, so a change in the corpus's release scope cannot pass
@@ -162,7 +162,7 @@
             dependency.corej-rules.tag together.
         -->
         <corej.rules.draft-packages>0</corej.rules.draft-packages>
-        <dependency.corej-rules.sha256>c99921349936a532ed71c982b86f5a76c9ef9428ebd77ba8d4b722ac64d164e3</dependency.corej-rules.sha256>
+        <dependency.corej-rules.sha256>789c354a23a13b68ee244e2f053dbd831b16eae27c8089df05b5a2555be8f788</dependency.corej-rules.sha256>
         <!--
             The Define-XML conformance corpus: a SECOND asset of the SAME release, hence no
             tag or version of its own, only its own hash.
@@ -173,7 +173,7 @@
             (family, standard, version), this one (family, version), since for Define-XML the
             standard is always Define-XML.
         -->
-        <dependency.corej-rules-define.sha256>70739ba22a8d2fa7b2638bdbe8ce653d79660f4f2e86914e4322a9921c7d3c0a</dependency.corej-rules-define.sha256>
+        <dependency.corej-rules-define.sha256>9aef231579682ab00299076f58629725c4add0d46ad0b2db8e0aa94865ee4933</dependency.corej-rules-define.sha256>
         <!--
             The host the corpus is downloaded from. GitHub by default, for this repository's
             GitHub workflow and for anyone building it outside. The corpus-host-ci-server
